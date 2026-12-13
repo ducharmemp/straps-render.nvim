@@ -3,7 +3,9 @@ local blocks = require('straps-render.blocks')
 local injections = require('straps-render.injections')
 local M, registry, attached, watching, disabled = {}, {}, {}, {}, {}
 local options = {}
-local context = {}
+local handles = require('straps-render.handles')
+local context = { persist = handles.persist }
+local decorated = false
 
 function context:mark(row, col, opts)
   return api.nvim_buf_set_extmark(self.buf, self.ns, row, col, opts)
@@ -29,28 +31,59 @@ local function buffer(buf)
   return (not buf or buf == 0) and api.nvim_get_current_buf() or buf
 end
 
-local function draw(buf, name, spec, regions)
-  api.nvim_buf_clear_namespace(buf, spec.ns, 0, -1)
-  local opts = options[name] or {}
-  if opts.enabled == false or attached[buf].off[name] then return end
-  if spec.enable and not spec.enable(buf) then
-    vim.notify_once('straps-render: ' .. name .. ' requires the Straps highlighter and setup before opening the session', vim.log.levels.WARN)
-    return
-  end
-  local ctx = setmetatable({ buf = buf, ns = spec.ns, options = opts }, { __index = context })
-  for _, block in ipairs(regions) do
-    if not spec.matches or spec.matches(block) then spec.render(block, ctx) end
+local function enabled(buf, name)
+  return attached[buf] and not attached[buf].off[name] and (options[name] or {}).enabled ~= false
+end
+
+local function repaint(buf)
+  if decorated and vim.bo[buf].filetype == 'straps' then
+    require('straps.ui').apply_render(buf)
+    vim.cmd('redraw')
   end
 end
 
-function M.refresh(buf, only)
+local builtin
+local function draw(buf, name, spec, pass)
+  local state = attached[buf]
+  local opts = options[name] or {}
+  if not enabled(buf, name) or (spec.enable and not spec.enable(buf)) then
+    api.nvim_buf_clear_namespace(buf, spec.ns, 0, -1)
+    return
+  end
+  local regions, start = nil, 0
+  if spec == builtin and pass.changed and state.highlighter == vim.treesitter.highlighter.active[buf] then
+    regions, start = blocks(buf, pass.changed)
+  else
+    pass.full = pass.full or blocks(buf)
+    regions = pass.full
+  end
+  api.nvim_buf_clear_namespace(buf, spec.ns, start, -1)
+  local ctx = setmetatable({ buf = buf, ns = spec.ns, options = opts, persistent_ns = spec.persistent_ns,
+    handles = attached[buf].handles[name], seen = {} }, { __index = context })
+  local ok, err = pcall(function()
+    for _, block in ipairs(regions) do
+      if not spec.matches or spec.matches(block) then spec.render(block, ctx) end
+    end
+  end)
+  local seen = ctx.seen
+  ctx.seen = nil
+  if not ok then error(err, 0) end
+  return seen
+end
+
+local function refresh(buf, only, changed)
   buf = buffer(buf)
   if not attached[buf] or not api.nvim_buf_is_loaded(buf) or vim.bo[buf].filetype ~= 'straps' then return end
-  local regions = blocks(buf)
+  local pass = { changed = changed }
   for name, spec in pairs(registry) do
-    if not only or name == only then
-      local ok, err = pcall(draw, buf, name, spec, regions)
+    if spec.render and (not only or name == only) then
+      local persistent = attached[buf].handles
+      persistent[name] = persistent[name] or {}
+      local ok, seen = pcall(draw, buf, name, spec, pass)
+      if spec == builtin then attached[buf].highlighter = ok and seen and vim.treesitter.highlighter.active[buf] or nil end
+      handles.prune(persistent[name], ok and seen or nil)
       if not ok then
+        local err = seen
         api.nvim_buf_clear_namespace(buf, spec.ns, 0, -1)
         vim.notify_once('straps-render: ' .. name .. ': ' .. tostring(err), vim.log.levels.ERROR)
       end
@@ -58,11 +91,32 @@ function M.refresh(buf, only)
   end
 end
 
+function M.refresh(buf, only)
+  refresh(buf, only)
+end
 function M.register(name, spec)
-  assert(type(spec.render) == 'function' and not registry[name], 'expected a new renderer with a render function')
-  spec = vim.tbl_extend('force', spec, { ns = api.nvim_create_namespace('straps-render:' .. name) })
+  assert(not registry[name] and (spec.render or spec.header or spec.fold), 'expected a new renderer with a callback')
+  for _, key in ipairs({ 'render', 'header', 'fold' }) do
+    assert(spec[key] == nil or type(spec[key]) == 'function', 'expected function for ' .. key)
+  end
+  if spec.header or spec.fold then
+    local ui = require('straps.ui')
+    assert(ui.add_decorator, 'update straps.nvim for header and fold decorators')
+    local function wrap(fn)
+      if fn then return function(info, ...)
+        if enabled(info.buf, name) then return fn(info, ...) end
+      end end
+    end
+    ui.add_decorator({ header = wrap(spec.header), fold = wrap(spec.fold) })
+    decorated = true
+  end
+  spec = vim.tbl_extend('force', spec, { ns = api.nvim_create_namespace('straps-render:' .. name),
+    persistent_ns = api.nvim_create_namespace('straps-render-persistent:' .. name) })
   registry[name] = spec
-  for buf in pairs(attached) do M.refresh(buf, name) end
+  for buf in pairs(attached) do
+    M.refresh(buf, name)
+    if spec.header or spec.fold then repaint(buf) end
+  end
 end
 
 function M.set_enabled(name, enabled, buf)
@@ -72,15 +126,19 @@ function M.set_enabled(name, enabled, buf)
   state.off[name] = not enabled
   if not enabled and spec.disable then spec.disable(buf) end
   M.refresh(buf, name)
+  if spec.header or spec.fold then repaint(buf) end
 end
 
-local function queue(buf)
+local function queue(buf, first)
   local state = attached[buf]
-  if not state or state.pending then return end
+  if not state then return end
+  state.first = math.min(first, state.first or first)
+  if state.pending then return end
   state.pending = true
   vim.defer_fn(function()
-    state.pending = false
-    if attached[buf] == state then M.refresh(buf) end
+    local changed = state.first
+    state.pending, state.first = false, nil
+    if attached[buf] == state then refresh(buf, nil, changed) end
   end, 40)
 end
 
@@ -88,26 +146,29 @@ function M.attach(buf)
   buf = buffer(buf)
   if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].filetype ~= 'straps' then return end
   disabled[buf] = nil
-  attached[buf] = attached[buf] or { off = {} }
+  attached[buf] = attached[buf] or { off = {}, handles = {} }
   if not watching[buf] then
     watching[buf] = api.nvim_buf_attach(buf, false, {
-      on_lines = function() queue(buf) end,
-      on_reload = function() queue(buf) end,
+      on_lines = function(_, _, _, first) queue(buf, first) end,
+      on_reload = function() queue(buf, 0) end,
       on_detach = function() watching[buf] = nil end,
     })
   end
   M.refresh(buf)
+  repaint(buf)
 end
 
-function M.detach(buf)
+function M.detach(buf, unloading)
   buf = buffer(buf)
   disabled[buf] = true
   if not attached[buf] then return end
+  for _, group in pairs(attached[buf].handles) do handles.prune(group) end
   attached[buf] = nil
   for _, spec in pairs(registry) do
     api.nvim_buf_clear_namespace(buf, spec.ns, 0, -1)
     if spec.disable then spec.disable(buf) end
   end
+  if not unloading then repaint(buf) end
 end
 
 local function highlights()
@@ -118,6 +179,10 @@ local function highlights()
   end
 end
 
+local ready = false
+function M.ready()
+  return ready
+end
 function M.setup(opts)
   for buf in pairs(attached) do M.detach(buf); disabled[buf] = nil end
   options = vim.tbl_deep_extend('force', { markdown = { tables = true, headings = true, code_blocks = true } }, (opts or {}).renderers or {})
@@ -125,6 +190,7 @@ function M.setup(opts)
   if not registry.markdown then
     local md = require('straps-render.markdown')
     M.register('markdown', { matches = md.matches, render = md.render, enable = injections.enable, disable = injections.disable })
+    builtin = registry.markdown
   end
   highlights()
   local group = api.nvim_create_augroup('StrapsRender', { clear = true })
@@ -141,13 +207,14 @@ function M.setup(opts)
     end
   end })
   api.nvim_create_autocmd('BufUnload', { group = group, callback = function(ev)
-    if attached[ev.buf] then M.detach(ev.buf) end
+    if attached[ev.buf] then M.detach(ev.buf, true) end
     disabled[ev.buf] = nil
   end })
   for _, buf in ipairs(api.nvim_list_bufs()) do consider(buf) end
   for name, action in pairs({ Enable = M.attach, Disable = M.detach, Refresh = M.refresh }) do
     api.nvim_create_user_command('StrapsRender' .. name, function() action() end, {})
   end
+  ready = true
 end
 
 return M

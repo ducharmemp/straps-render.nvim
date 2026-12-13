@@ -24,7 +24,9 @@ local lines = {
   '```lua', 'local x = "*text*"', '```', '%%[straps:draft]%%', '*draft*',
 }
 api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+check('before setup', renderer.ready(), false, true)
 renderer.setup()
+check('after setup', renderer.ready(), true, false)
 vim.bo.filetype = 'straps'
 vim.treesitter.start(buf, 'straps')
 local p = vim.treesitter.get_parser(buf)
@@ -55,6 +57,7 @@ check('separator', columns(8), { 1, 8, 16 }, { 1, 5, 9 })
 vim.cmd('split')
 check('wide cell', columns(9), { 1, 8, 16 }, { 1, 7, 15 })
 vim.cmd('close')
+dofile('straps-render.nvim/tests/incremental.lua')(check)
 renderer.register('errors', {
   matches = function(block) return block.kind == 'tool_result' and block.attrs.is_error end,
   render = function(block, ctx) ctx:highlight(block.range, 'DiagnosticError') end,
@@ -99,6 +102,20 @@ vim.treesitter.stop(buf)
 vim.treesitter.start(buf, 'straps')
 renderer.refresh()
 check('restart', styles(12), { 'StrapsRenderBold' }, {})
+dofile('straps-render.nvim/tests/decorations.lua')(buf, renderer, check)
 vim.bo.filetype = 'text'
 check('filetype', #marks('markdown'), 0, 1)
+local custom = dofile('straps-render.nvim/lua/straps-render/init.lua')
+local visited = {}
+custom.register('markdown', { render = function(block) visited[#visited + 1] = block.lines[1] end })
+custom.setup()
+local scratch = api.nvim_create_buf(false, true)
+api.nvim_buf_set_lines(scratch, 0, -1, false, { '%%[straps:user]%%', 'history', '%%[straps:assistant]%%', 'tail' })
+vim.bo[scratch].filetype = 'straps'
+custom.attach(scratch)
+visited = {}
+api.nvim_buf_set_lines(scratch, 3, 4, false, { 'edited' })
+check('custom timer', vim.wait(500, function() return #visited > 0 end), true, false)
+check('custom markdown full pass', visited, { 'history', 'edited' }, { 'edited' })
+api.nvim_buf_delete(scratch, { force = true })
 print('straps-render tests passed')

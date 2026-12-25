@@ -66,7 +66,7 @@ After lazy.nvim or vim.pack installs the plugins, build the Straps tree-sitter p
    ```
 3. Restart Neovim. `:checkhealth straps` reports the parser as available. Repeat these steps after each Straps update, because the grammar can change.
 
-Nixvim: the repository has no flake. Add the inputs `inputs.straps.url = "github:ducharmemp/straps";` and `inputs.straps-render = { url = "github:ducharmemp/straps-render.nvim"; flake = false; };`, then in a Nixvim module with `inputs` and `pkgs` in scope:
+Nixvim: the repository has no Nixvim module. Add the inputs `inputs.straps.url = "github:ducharmemp/straps";` and `inputs.straps-render = { url = "github:ducharmemp/straps-render.nvim"; flake = false; };`, then in a Nixvim module with `inputs` and `pkgs` in scope:
 
 ```nix
 {

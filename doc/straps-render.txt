@@ -75,7 +75,7 @@ vim.pack (requires Neovim 0.12): >lua
     require('straps').setup()
     require('straps-render').setup()
 <
-Nixvim: the repository has no flake. Add these flake inputs: >nix
+Nixvim: the repository has no Nixvim module. Add these flake inputs: >nix
     inputs.straps.url = "github:ducharmemp/straps";
     inputs.straps-render = {
       url = "github:ducharmemp/straps-render.nvim";

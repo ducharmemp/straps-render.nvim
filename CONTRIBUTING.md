@@ -8,6 +8,8 @@ The tests load Straps from the sibling `straps` checkout, because `tests/run.lua
 2. Run `nvim --headless -u NONE -l straps-render.nvim/tests/run.lua`.
 3. Check that the output ends with `straps-render tests passed`. The same line starts with `straps-render: failure: straps-render.nvim/tests/decorations.lua:87: intentional test failure`. That message is expected output: the test raises the error inside a renderer to check the cleanup after a failed render.
 
+From the repository root, `nix flake check path:. --no-write-lock-file` builds the parser and runs the same file against the Straps revision in `flake.lock`. `.github/workflows/ci.yml` runs `nix flake check` on each push and pull request.
+
 ## Run the benchmark
 
 1. From the same directory, run `nvim --headless -u NONE -l straps-render.nvim/tests/bench.lua`.

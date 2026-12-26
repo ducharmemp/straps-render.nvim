@@ -26,6 +26,11 @@ local lines = {
 api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 check('before setup', renderer.ready(), false, true)
 renderer.setup()
+local described = {}
+for name, command in pairs(api.nvim_get_commands({})) do
+  if vim.startswith(name, 'StrapsRender') then described[name] = vim.startswith(command.definition, 'straps-render: ') end
+end
+check('command descriptions', described, { StrapsRenderEnable = true, StrapsRenderDisable = true, StrapsRenderRefresh = true }, {})
 check('after setup', renderer.ready(), true, false)
 vim.bo.filetype = 'straps'
 vim.treesitter.start(buf, 'straps')
@@ -58,6 +63,8 @@ vim.cmd('split')
 check('wide cell', columns(9), { 1, 8, 16 }, { 1, 7, 15 })
 vim.cmd('close')
 dofile('straps-render.nvim/tests/incremental.lua')(check)
+dofile('straps-render.nvim/tests/redefine.lua')(check)
+dofile('straps-render.nvim/tests/textobjects.lua')(check)
 renderer.register('errors', {
   matches = function(block) return block.kind == 'tool_result' and block.attrs.is_error end,
   render = function(block, ctx) ctx:highlight(block.range, 'DiagnosticError') end,
@@ -70,23 +77,26 @@ check('unchanged', api.nvim_buf_get_lines(buf, 0, -1, false), lines, {})
 api.nvim_buf_set_lines(buf, 12, 13, false, {})
 renderer.refresh()
 check('deleted draft marker', styles(12), { 'StrapsRenderItalic' }, {})
-api.nvim_buf_set_lines(buf, 12, 13, false, { '~~done~~' })
-check('stream', vim.wait(500, function() return styles(12)[1] == 'StrapsRenderStrike' end), true, false)
-api.nvim_buf_set_lines(buf, 12, 13, false, { '**read/write**' })
+check('restored draft marker', vim.wait(500, function()
+  return api.nvim_buf_get_lines(buf, 12, 13, false)[1] == '%%[straps:draft]%%'
+end), true, false)
+api.nvim_buf_set_lines(buf, 13, 14, false, { '~~done~~' })
+check('stream', vim.wait(500, function() return styles(13)[1] == 'StrapsRenderStrike' end), true, false)
+api.nvim_buf_set_lines(buf, 13, 14, false, { '**read/write**' })
 renderer.refresh()
-check('slash', styles(12), { 'StrapsRenderBold' }, {})
+check('slash', styles(13), { 'StrapsRenderBold' }, {})
 local hidden = {}
 for _, m in ipairs(marks('markdown')) do
-  if m[2] == 12 and m[4].conceal == '' then table.insert(hidden, { m[3], m[4].end_col }) end
+  if m[2] == 13 and m[4].conceal == '' then table.insert(hidden, { m[3], m[4].end_col }) end
 end
 check('delimiters', hidden, { { 0, 2 }, { 12, 14 } }, {})
-api.nvim_buf_set_lines(buf, 12, 13, false, { '__foo_bar__' })
+api.nvim_buf_set_lines(buf, 13, 14, false, { '__foo_bar__' })
 renderer.refresh()
-check('identifier', styles(12), { 'StrapsRenderBold' }, {})
-api.nvim_buf_set_lines(buf, 12, 13, false, { '**/tmp** ~~/tmp~~' })
+check('identifier', styles(13), { 'StrapsRenderBold' }, {})
+api.nvim_buf_set_lines(buf, 13, 14, false, { '**/tmp** ~~/tmp~~' })
 renderer.refresh()
-check('absolute paths', styles(12), { 'StrapsRenderBold', 'StrapsRenderStrike' }, {})
-api.nvim_buf_set_lines(buf, 12, 13, false, { '**restart**' })
+check('absolute paths', styles(13), { 'StrapsRenderBold', 'StrapsRenderStrike' }, {})
+api.nvim_buf_set_lines(buf, 13, 14, false, { '**restart**' })
 vim.cmd('StrapsRenderDisable')
 check('restored', p:children().markdown ~= nil, true, false)
 check('detached', #marks('markdown'), 0, 1)
@@ -101,7 +111,7 @@ check('wrong highlighter', #marks('markdown'), 0, 1)
 vim.treesitter.stop(buf)
 vim.treesitter.start(buf, 'straps')
 renderer.refresh()
-check('restart', styles(12), { 'StrapsRenderBold' }, {})
+check('restart', styles(13), { 'StrapsRenderBold' }, {})
 dofile('straps-render.nvim/tests/decorations.lua')(buf, renderer, check)
 vim.bo.filetype = 'text'
 check('filetype', #marks('markdown'), 0, 1)

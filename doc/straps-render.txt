@@ -15,10 +15,12 @@ CONTENTS                                              *straps-render-contents*
   4. Quick start .................................. |straps-render-quickstart|
   5. Commands ..................................... |straps-render-commands|
   6. Configuration .................................. |straps-render-config|
-  7. Highlight groups ........................... |straps-render-highlights|
-  8. Markdown limits ....................... |straps-render-markdown-limits|
-  9. Troubleshooting ...................... |straps-render-troubleshooting|
-  10. API for extension authors ........................ |straps-render-api|
+  7. Text objects .............................. |straps-render-textobjects|
+  8. Highlight groups ........................... |straps-render-highlights|
+  9. Redefine the drawing ......................... |straps-render-redefine|
+  10. Markdown limits ...................... |straps-render-markdown-limits|
+  11. Troubleshooting ..................... |straps-render-troubleshooting|
+  12. API for extension authors ........................ |straps-render-api|
 
 ==============================================================================
 1. INTRODUCTION                                          *straps-render-intro*
@@ -38,10 +40,13 @@ or tool results.
 straps-eyecandy requires this extension and its `setup()` call.
 
                                   *straps-render-data* *straps-render-privacy*
-straps-render.nvim makes no network requests of its own. The extension adds
-nothing to what Straps sends to your session's provider; it sends nothing
-itself and costs nothing on its own. It changes only how the session buffer
-looks.
+straps-render.nvim makes no network requests of its own, and it sends nothing
+itself. It adds three entries to the Straps registry
+(|straps-render-redefine|). When the agent calls `registry_list`, Straps
+sends their names and the first line of their descriptions to your session's
+provider with the rest of the result; when the agent calls `registry_get` on
+one, Straps sends its source. The extension draws in the session buffer and
+does not change its text.
 
 ==============================================================================
 2. REQUIREMENTS                                   *straps-render-requirements*
@@ -53,8 +58,8 @@ looks.
   Markdown renderer draws nothing and reports no error. Nix installs of
   Straps include the parser.
 
-straps-render.nvim loads Straps Lua when it repaints a buffer and when an
-extension registers a header or fold callback, not during `setup()`.
+`setup()` loads the Straps registry, so Straps must be on 'runtimepath' before
+you call it.
 
 ==============================================================================
 3. INSTALLATION           *straps-render-installation* *straps-render-install*
@@ -103,7 +108,8 @@ install Straps' Nix package; both provide the parser.
 
 Call `setup()` before you open the first session. A session that opened
 before `setup()` keeps native Markdown highlighting; restart Neovim with
-setup in your configuration.
+setup in your configuration. Redefinitions that extend a default drawing also
+need `setup()` to run first (|straps-render-redefine|).
 
 If render-markdown.nvim or another Markdown renderer is installed, remove
 `straps` from its file types (for render-markdown.nvim, the `file_types`
@@ -127,10 +133,10 @@ option).
     Attach the renderers to the current Straps buffer and repaint it.
 
 :StrapsRenderDisable                                    *:StrapsRenderDisable*
-    Detach the renderers, clear their marks and restore native Markdown
-    highlighting. The buffer stays detached until |:StrapsRenderEnable|,
-    until its filetype changes away from `straps` and back, or until the
-    buffer is unloaded.
+    Detach the renderers, clear their marks, remove the text objects and
+    restore native Markdown highlighting. The buffer stays detached until
+    |:StrapsRenderEnable|, until its filetype changes away from `straps` and
+    back, or until the buffer is unloaded.
 
 :StrapsRenderRefresh                                    *:StrapsRenderRefresh*
     Repaint every region of the current buffer.
@@ -147,6 +153,7 @@ by renderer name. Defaults: >lua
           tables = true,
           headings = true,
           code_blocks = true,
+          textobjects = true,
         },
       },
     })
@@ -154,7 +161,8 @@ by renderer name. Defaults: >lua
              *straps-render-markdown-enabled* *straps-render-markdown.enabled*
 renderers.markdown.enabled ~
     Default `true`. Set `false` to turn off the built-in Markdown renderer
-    in every buffer. Native Markdown highlighting then stays on.
+    and its text objects in every buffer. Native Markdown highlighting then
+    stays on.
 
                *straps-render-markdown-tables* *straps-render-markdown.tables*
 renderers.markdown.tables ~
@@ -169,6 +177,11 @@ renderers.markdown.code_blocks ~
     Default `true`. Color fenced code blocks with `StrapsRenderCode` and
     with the highlight query of the fence's language.
 
+       *straps-render-markdown-textobjects* *straps-render-markdown.textobjects*
+renderers.markdown.textobjects ~
+    Default `true`. Map the code block text objects in session buffers. See
+    |straps-render-textobjects|.
+
                                                 *straps-render-renderer-opts*
 renderers.{name} ~
     Options for a renderer that an extension registered under {name}. The
@@ -179,7 +192,29 @@ Calling `setup()` again detaches every attached buffer, applies the new
 options and attaches the Straps buffers again.
 
 ==============================================================================
-7. HIGHLIGHT GROUPS                                 *straps-render-highlights*
+7. TEXT OBJECTS                                    *straps-render-textobjects*
+                                                            *straps-render-iC*
+                                                            *straps-render-aC*
+These work in Visual and Operator-pending mode in a session buffer, and
+select whole lines of the source text:
+
+    iC    the body of the fenced code block under the cursor
+    aC    the block with its fences
+
+Check it: put the cursor in a code block of a reply, type `yiC` and paste.
+The pasted text has the code without its fences.
+
+The cursor can be on a fence or in the body. Outside a closed code block, and
+for `iC` in an empty one, the operator is cancelled, a selection stays as it
+was and a running macro stops. Code in tool calls and tool results is not
+selected. Both work when `code_blocks` is `false`.
+
+A buffer-local mapping for the same keys that exists before the renderers
+attach is kept. A global mapping for the same keys does not apply in session
+buffers; set `textobjects = false` to use it there.
+
+==============================================================================
+8. HIGHLIGHT GROUPS                                 *straps-render-highlights*
          *hl-StrapsRenderBold* *hl-StrapsRenderItalic* *hl-StrapsRenderStrike*
          *hl-StrapsRenderCode* *hl-StrapsRenderHeading* *hl-StrapsRenderTable*
 
@@ -194,7 +229,83 @@ Override any of these groups with |:highlight|. The defaults are set with
     StrapsRenderTable     table pipes; links to Delimiter
 
 ==============================================================================
-8. MARKDOWN LIMITS                            *straps-render-markdown-limits*
+9. REDEFINE THE DRAWING                               *straps-render-redefine*
+         *fn.markdown_table* *fn.markdown_code* *fn.markdown_heading*
+
+Three entries in the Straps registry (|straps-registry|) draw Markdown:
+
+    fn.markdown_table      tables
+    fn.markdown_code       fenced code blocks
+    fn.markdown_heading    heading lines
+
+Each takes one parsed element and returns a list of
+`{ row, col, opts }`, where {opts} holds |nvim_buf_set_extmark()| options.
+Return an empty list to draw nothing. Marks change how the buffer looks and
+leave its text alone, so yanks still copy the source.
+
+Example: draw a 40-column line under each level 1 heading. Put it in the
+global registry file or in a project's `.straps.lua`: >lua
+    require('straps.registry').define({
+      name = 'fn.markdown_heading',
+      kind = 'fn',
+      doc = 'Headings, with a line under level 1.',
+      source = [=[
+        return function(element)
+          local marks = require('straps-render.draw').heading(element)
+          if element.level == 1 then
+            local line = { { ('─'):rep(40), 'Comment' } }
+            table.insert(marks, { element.range[1], 0,
+              { virt_lines = { line } } })
+          end
+          return marks
+        end
+      ]=],
+    })
+<
+Check it: open a session, type `# Title` in your message and move the cursor
+to another line. A line shows under the heading.
+
+`require('straps-render.draw')` holds the default drawings as `table`, `code`
+and `heading`. To extend another definition instead, call
+`require('straps.registry').bind({name})` in the source, outside the returned
+function. `bind` returns the definition in effect at that time, so each new
+definition that calls it wraps the last one. It returns `nil` if
+`require('straps-render').setup()` has not run; call `setup()` before the
+first session opens.
+
+|:StrapsEdit| opens an entry for editing, and saving changes the global entry.
+A definition that the agent makes with `registry_define` applies to its
+session by default. Defining an entry does not redraw; the next edit or
+|:StrapsRenderRefresh| redraws the whole buffer with it.
+
+An entry is not called when its option (`tables`, `code_blocks` or
+`headings`) is `false`.
+
+Elements ~
+                                                      *straps-render-elements*
+Rows and columns are zero-based, columns count bytes, and end columns are
+exclusive. `range` is `{ start row, start column, end row, end column }`.
+
+    table      `rows`, a list of rows with `row`, `pipes` (the column of each
+               pipe), `separator` (true for the `|---|` row) and `cells`.
+               A cell has `range`, `text` and `spans`.
+    code       `lang` (may be nil) and `lines`, the body. `range` includes
+               the fences.
+    heading    `level` (1 to 6), `text` and `spans`.
+
+`text` is the source without the hidden delimiters. A span is styled inline
+text: `style` (`Bold`, `Italic`, `Strike` or `Code`), `row`, `start` and
+`stop` with the delimiters, `inner_start` and `inner_stop` without them.
+
+Errors ~
+When a redefined function raises an error or returns an invalid mark, the
+default drawing replaces it for that element and an error message names the
+entry once. A mark is invalid when its start row is outside the element, when
+its options are missing or contain `id`, or when |nvim_buf_set_extmark()|
+rejects it. If an entry is removed, the default drawing applies.
+
+==============================================================================
+10. MARKDOWN LIMITS                            *straps-render-markdown-limits*
 
 - Emphasis and code spans stay on one line. Use paired `**`, `__`, `*`, `_`,
   `~~` or backticks. Avoid nesting.
@@ -208,7 +319,7 @@ Override any of these groups with |:highlight|. The defaults are set with
   source delimiters on the cursor line. Wide tables can wrap.
 
 ==============================================================================
-9. TROUBLESHOOTING                             *straps-render-troubleshooting*
+11. TROUBLESHOOTING                            *straps-render-troubleshooting*
 
 Nothing renders ~
 - Check that the Straps tree-sitter parser is installed: run
@@ -227,14 +338,16 @@ Markdown is drawn twice, or the source shows through ~
 
 A renderer error ~
   When a `render` callback raises an error, straps-render.nvim clears that
-  renderer's marks in the buffer and shows the error once.
+  renderer's marks in the buffer and shows the error once. An error in a
+  redefined `fn.markdown_*` entry affects one element
+  (|straps-render-redefine|).
 
 The query identity check reads Neovim's private `_injection_query` field of
 the language tree. A Neovim release that changes that field can stop the
 built-in renderer from attaching.
 
 ==============================================================================
-10. API FOR EXTENSION AUTHORS                              *straps-render-api*
+12. API FOR EXTENSION AUTHORS                              *straps-render-api*
 
 Extensions can add their own renderers. Each renderer owns a separate extmark
 namespace, `straps-render:{name}`.
@@ -278,7 +391,8 @@ require('straps-render').set_enabled({name}, {enabled} [, {buf}])
     :lua require('straps-render').set_enabled('errors', false)
 <
     Setting `enabled = false` under `renderers.{name}` in `setup()` turns the
-    renderer off in every buffer.
+    renderer off in every buffer. `set_enabled('markdown', false)` stops the
+    drawing and keeps the text objects (|straps-render-textobjects|).
 
                                                     *straps-render.refresh()*
 require('straps-render').refresh([{buf}] [, {name}])
@@ -319,7 +433,8 @@ Redraw timing ~
                                                         *straps-render-redraw*
 The renderer groups edits for 40 ms. Markdown redraws from the message
 marker before the earliest edit through the end of the buffer. A draft edit
-redraws the draft. Custom `render` callbacks still receive the whole
+redraws the draft. After an `fn.markdown_*` entry changes, the next redraw
+covers the whole buffer. Custom `render` callbacks still receive the whole
 transcript. Header and fold callbacks alone need no extra block scan. Run
 |:StrapsRenderRefresh| to repaint every region.
 

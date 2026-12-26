@@ -1,136 +1,65 @@
+local draw = require('straps-render.draw')
+local parse = require('straps-render.parse')
 local M = {}
 local prose = { preamble = true, user = true, system = true, assistant = true, draft = true }
-local styles = { ['**'] = 'Bold', __ = 'Bold', ['*'] = 'Italic', _ = 'Italic', ['~~'] = 'Strike', ['`'] = 'Code' }
+local names = { table = 'fn.markdown_table', code = 'fn.markdown_code', heading = 'fn.markdown_heading' }
+local docs = {
+  table = 'Draw a Markdown table in a transcript: aligned columns and colored pipes.',
+  code = 'Draw a fenced code block in a transcript with the colors of its language.',
+  heading = 'Draw a Markdown heading line in a transcript.',
+}
+local reported = setmetatable({}, { __mode = 'k' })
 
 function M.matches(block)
   return prose[block.kind] == true
 end
 
-local function inline(ctx, row, base, text)
-  local visible, start, pos = {}, 1, 1
-  while true do
-    local a = text:find('[*_~`]', pos)
-    if not a then break end
-    local char = text:sub(a, a)
-    local _, b = text:find('%' .. char .. '+', a)
-    local token = text:sub(a, b)
-    pos = b + 1
-    local before = text:sub(a - 1, a - 1)
-    if styles[token] and (a == 1 or before:match("[%s%[({'\"]")) then
-      local close = text:find(token, pos, true)
-      if close and close > pos then
-        local after = close + #token
-        local body = text:sub(pos, close - 1)
-        local boundary = after > #text or text:sub(after, after):match("[%s%])}'\".,:;!?]")
-        if boundary and not body:find('^%s') and not body:find('%s$')
-            and (char == '`' or not body:find('[\\`*]')) then
-          ctx:mark(row, base + a - 1, { end_col = base + b, conceal = '' })
-          ctx:highlight({ row, base + b, row, base + close - 1 }, 'StrapsRender' .. styles[token])
-          ctx:mark(row, base + close - 1, { end_col = base + after - 1, conceal = '' })
-          visible[#visible + 1] = text:sub(start, a - 1) .. body
-          start, pos = after, after
-        end
-      end
-    end
-  end
-  return table.concat(visible) .. text:sub(start)
-end
-
-local function pipes(line)
-  if not line or not line:match('^ *|.*| *$') or line:find('\\|') or line:find('\t') then return end
-  local cols = {}
-  for p in line:gmatch('()|') do cols[#cols + 1] = p end
-  return cols
-end
-
-local function render_table(ctx, lines, first, origin)
-  local header = pipes(lines[first])
-  local sep = header and pipes(lines[first + 1])
-  if not sep or #sep ~= #header or sep[1] ~= header[1] then return end
-  for j = 2, #sep do
-    local cell = vim.trim(lines[first + 1]:sub(sep[j - 1] + 1, sep[j] - 1))
-    if not cell:match('^:?%-+:?$') then return end
-  end
-  local widths, rows = {}, {}
-  for i = first, #lines do
-    local cols = pipes(lines[i])
-    if not cols or #cols ~= #header or cols[1] ~= header[1] then break end
-    local row = origin + i
-    local sizes = {}
-    rows[#rows + 1] = { row = row, cols = cols, sizes = sizes }
-    for j, p in ipairs(cols) do
-      ctx:highlight({ row, p - 1, row, p }, 'StrapsRenderTable')
-      if j > 1 then
-        local left = cols[j - 1]
-        local cell = lines[i]:sub(left + 1, p - 1)
-        sizes[j] = vim.fn.strdisplaywidth(inline(ctx, row, left, cell))
-        widths[j] = math.max(widths[j] or 0, sizes[j])
-      end
-    end
-  end
-  for _, r in ipairs(rows) do
-    for j = 2, #r.cols do
-      local pad = widths[j] - r.sizes[j]
-      if pad > 0 then
-        ctx:mark(r.row, r.cols[j] - 1, { virt_text = { { (' '):rep(pad) } }, virt_text_pos = 'inline' })
-      end
-    end
-  end
-  return first + #rows
-end
-
-local function captures(ctx, source, lang, row)
-  lang = vim.treesitter.language.get_lang(lang) or lang
-  local query = vim.treesitter.query.get(lang, 'highlights')
-  if not query then return end
-  local parser = vim.treesitter.get_string_parser(source, lang)
-  local root = parser:parse()[1]:root()
-  for id, node in query:iter_captures(root, source) do
-    local name = query.captures[id]
-    if name:sub(1, 1) ~= '_' then
-      local a, b, c, d = node:range()
-      ctx:highlight({ row + a, b, row + c, d }, '@' .. name .. '.' .. lang)
-    end
+function M.define()
+  for kind, name in pairs(names) do
+    require('straps.registry').define_default({ name = name, kind = 'fn',
+      doc = docs[kind] .. ' Takes a parsed element and returns a list of { row, col, extmark options }. See :help straps-render-redefine.',
+      source = ("return function(element) return require('straps-render.draw').%s(element) end"):format(kind) })
   end
 end
 
-local function fence(ctx, lines, first, origin, base, run)
-  local pattern = '^ ? ? ?' .. run .. run:sub(1, 1) .. '*%s*$'
-  for last = first + 1, #lines do
-    if lines[last]:match(pattern) then
-      if ctx.options.code_blocks then
-        ctx:highlight({ origin + first, base, origin + last, #lines[last] }, 'StrapsRenderCode')
-        local lang = lines[first]:match('^ *' .. run .. '%s*([%w_]+)%s*$')
-        if lang and last > first + 1 then
-          pcall(captures, ctx, table.concat(lines, '\n', first + 1, last - 1), lang, origin + first + 1)
-        end
-      end
-      return last + 1
-    end
+function M.bindings()
+  local registry, bound = require('straps.registry'), {}
+  for kind, name in pairs(names) do
+    if not registry.is_default(name) then bound[kind] = registry.bind(name) end
   end
-  return #lines + 1
+  return bound
+end
+
+local function redefined(ctx, fn, element)
+  local kind, first, last, ids = element.kind, element.range[1], element.range[3], {}
+  local ok, err = pcall(function()
+    local marks = fn(element)
+    assert(vim.islist(marks), 'expected a list of marks')
+    for _, mark in ipairs(marks) do
+      local row, col, opts = mark[1], mark[2], mark[3]
+      assert(type(row) == 'number' and row >= first and row <= last, 'mark row is outside the element')
+      assert(type(opts) == 'table' and opts.id == nil, 'mark options must be a table without id')
+      ids[#ids + 1] = ctx:mark(row, col, opts)
+    end
+  end)
+  if ok then return true end
+  for _, id in ipairs(ids) do vim.api.nvim_buf_del_extmark(ctx.buf, ctx.ns, id) end
+  if not reported[fn] then
+    reported[fn] = true
+    vim.notify(('straps-render: %s failed, using the default drawing: %s'):format(names[kind], tostring(err)), vim.log.levels.ERROR)
+  end
+  return false
 end
 
 function M.render(block, ctx)
-  if not M.matches(block) then return end
-  local lines, origin = block.lines, block.range[1] - 1
-  local i = 1
-  while i <= #lines do
-    local line, row = lines[i], origin + i
-    local base = i == 1 and block.range[2] or 0
-    local run = line:match('^ ? ? ?(```+)[^`]*$') or line:match('^ ? ? ?(~~~+)')
-    local next_row = ctx.options.tables and base == 0 and render_table(ctx, lines, i, origin)
-    if run then
-      i = fence(ctx, lines, i, origin, base, run)
-    elseif next_row then
-      i = next_row
-    else
-      local heading = ctx.options.headings and line:match('^ ? ? ?(#+)%s+')
-      if heading and #heading <= 6 then
-        ctx:highlight({ row, base, row, base + #line }, 'StrapsRenderHeading')
+  for i, element in ipairs(parse(block, ctx.options)) do
+    local kind = element.kind
+    if kind ~= 'code' or ctx.options.code_blocks then
+      local fn = ctx.bindings[kind]
+      if not fn or not redefined(ctx, fn, element) then
+        local source = fn and parse(block, ctx.options)[i] or element
+        for _, mark in ipairs(draw[kind](source)) do ctx:mark(mark[1], mark[2], mark[3]) end
       end
-      inline(ctx, row, base, line)
-      i = i + 1
     end
   end
 end

@@ -20,9 +20,9 @@ With straps-render.nvim, Normal mode shows the same lines with the `**` and back
 | lexer.lua | 3     |
 ```
 
-Replies read like formatted text, and the buffer still holds the Markdown source, so editing, yanking and sending work on the original text. Fenced code blocks take the colors of their language. straps-eyecandy requires this extension.
+Replies read like formatted text, and the buffer still holds the Markdown source, so editing, yanking and sending work on the original text. Fenced code blocks take the colors of their language, and `yiC` copies the code without its fences. straps-eyecandy requires this extension.
 
-straps-render.nvim makes no network requests of its own. The extension adds nothing to what Straps sends to your session's provider; it sends nothing itself and costs nothing on its own. It changes only how the session buffer looks. See `:help straps-render-data`.
+straps-render.nvim makes no network requests of its own. The extension sends nothing itself. It adds three entries to the Straps registry, and Straps sends their names, descriptions or source to your session's provider when the agent calls `registry_list` or `registry_get`. The extension draws in the session buffer and maps `iC` and `aC` there; it does not change the text. See `:help straps-render-data`.
 
 ## Requirements
 
@@ -93,12 +93,18 @@ require('straps-render').setup({
 })
 ```
 
+To change how tables, code blocks or headings are drawn, redefine their functions in the Straps registry: `:help straps-render-redefine`.
+
 See `:help straps-render` for every option, the highlight groups and the Markdown limits.
 
 ## Documentation
 
-`:help straps-render` covers the commands, options, highlight groups, Markdown limits and troubleshooting. `:help straps-render-api` describes the Lua API for extension authors who add their own renderers.
+`:help straps-render` covers the commands, options, text objects, highlight groups, Markdown limits and troubleshooting. `:help straps-render-api` describes the Lua API for extension authors who add their own renderers.
 
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the test and benchmark commands.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

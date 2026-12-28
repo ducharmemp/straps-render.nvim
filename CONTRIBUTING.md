@@ -21,7 +21,7 @@ What the rows measure:
 - `hooks` adds header and fold callbacks.
 - `blocks` also adds a custom block renderer.
 
-The benchmark takes 21 samples after three warmups. Each full pass includes three fold summaries. Streaming measures one append through creation of its Markdown extmark, including the 40 ms timer. Targeted timings measure extmark updates without screen painting.
+The benchmark takes 21 samples after three warmups. `cold attach` times attachment after a detach clears the Markdown cache. `full+3 folds` times core rendering, a full refresh with the cache populated and three fold summaries. Streaming measures one append through creation of its Markdown extmark, including the 40 ms timer. Targeted timings measure extmark updates without screen painting.
 
 ## Documentation
 

@@ -28,7 +28,7 @@ check('before setup', renderer.ready(), false, true)
 renderer.setup()
 local described = {}
 for name, command in pairs(api.nvim_get_commands({})) do
-  if vim.startswith(name, 'StrapsRender') then described[name] = vim.startswith(command.definition, 'straps-render: ') end
+  if vim.startswith(name, 'StrapsRender') then described[name] = vim.startswith(command.desc or command.definition, 'straps-render: ') end
 end
 check('command descriptions', described, { StrapsRenderEnable = true, StrapsRenderDisable = true, StrapsRenderRefresh = true }, {})
 check('after setup', renderer.ready(), true, false)
@@ -43,7 +43,7 @@ check('marker offset', styles(0), { 'StrapsRenderBold' }, {})
 check('marker byte', marks('markdown')[2][3], #'%%[straps:assistant]%% **', 2)
 check('unterminated', styles(1), {}, { 'StrapsRenderItalic' })
 check('tools', styles(3), {}, { 'StrapsRenderStrike' })
-check('paths', styles(5), {}, { 'StrapsRenderItalic' })
+check('paired stars and single tilde', styles(5), { 'StrapsRenderItalic', 'StrapsRenderStrike' }, {})
 check('draft', styles(13), { 'StrapsRenderItalic' }, {})
 check('lua', vim.tbl_contains(styles(10), function(group) return group:match('^@.+%.lua$') ~= nil end, { predicate = true }), true, false)
 check('fence isolation', vim.tbl_contains(styles(10), 'StrapsRenderItalic'), false, true)
@@ -62,6 +62,45 @@ check('separator', columns(8), { 1, 8, 16 }, { 1, 5, 9 })
 vim.cmd('split')
 check('wide cell', columns(9), { 1, 8, 16 }, { 1, 7, 15 })
 vim.cmd('close')
+dofile('straps-render.nvim/tests/inline.lua')(check)
+dofile('straps-render.nvim/tests/document.lua')(check)
+local parse = require('straps-render.parse')
+local spans = require('straps-render.inline').parse
+check('emphasized URL', spans('_https://example.com_', {}, true)[1].children[1].destination, 'https://example.com', nil)
+local unmatched = spans('[ see https://example.com', {}, true)[3]
+check('unmatched bracket', unmatched.kind, 'link', 'text')
+check('unmatched destination', unmatched.destination, 'https://example.com', nil)
+local list = require('straps-render.document')({ '-', '  [r]: /url', '- two' }, true)[1]
+check('definition ends item', list.children[1].last, 2, 1)
+check('definition keeps list tight', list.tight, true, false)
+check('quote end', require('straps-render.document')({ '> [r]: /url', '>' }, true)[1].last, 2, 1)
+local paired = spans('[ see https://example.com [label](url)', {}, true)
+check('earlier URL', paired[3].destination, 'https://example.com', nil)
+check('later paired brackets', paired[5].destination, 'url', nil)
+check('invalid host', spans('https://example.com_/path', {}, true)[1].kind, 'text', 'link')
+local escaped = spans('[see https://example.com \\[](url)', {}, true)[1]
+check('escaped bracket in link', escaped.destination, 'url', nil)
+check('link label excludes autolink', escaped.children[1].literal, 'see https://example.com ', 'see ')
+for _, source in ipairs({ '` x `', '`x`' }) do
+  local code = parse({ lines = { source }, range = { 0, 0 } }, {})[1]
+  check('code text ' .. source, code.text, 'x', ' x ')
+  check('code style ' .. source, require('straps-render.draw').text(code)[2][3].hl_group, 'StrapsRenderCode', nil)
+end
+local link = '[label](https://example.com)'
+local direct = parse({ lines = { link }, range = { 2, 7 } }, {})[1]
+check('visible label', direct.text, 'label', link)
+local linkmarks = require('straps-render.draw').text(direct)
+check('opening bracket', linkmarks[1], { 2, 7, { end_col = 8, conceal = '' } }, {})
+check('link highlight', linkmarks[2][3].hl_group, 'StrapsRenderLink', 'StrapsRenderCode')
+check('hidden destination', linkmarks[3], { 2, 13, { end_col = 7 + #link, conceal = '' } }, {})
+local mixed = { 'a|b', '|---|---|', '|[wide](url)|c|' }
+api.nvim_buf_set_lines(buf, 6, 9, false, mixed)
+renderer.refresh()
+check('missing outer pipes', columns(7), { 6 }, { 5 })
+check('link column', columns(9), { 1, 6, 10 }, { 1, 13, 17 })
+api.nvim_buf_set_lines(buf, 6, 9, false, vim.list_slice(lines, 7, 9))
+renderer.refresh()
+dofile('straps-render.nvim/tests/corpus.lua')(check)
 dofile('straps-render.nvim/tests/incremental.lua')(check)
 dofile('straps-render.nvim/tests/redefine.lua')(check)
 dofile('straps-render.nvim/tests/textobjects.lua')(check)
@@ -128,4 +167,25 @@ api.nvim_buf_set_lines(scratch, 3, 4, false, { 'edited' })
 check('custom timer', vim.wait(500, function() return #visited > 0 end), true, false)
 check('custom markdown full pass', visited, { 'history', 'edited' }, { 'edited' })
 api.nvim_buf_delete(scratch, { force = true })
+local reloaded = vim.fn.tempname() .. '.straps'
+vim.fn.writefile({ '%%[straps:assistant]%%', '**first**' }, reloaded)
+vim.cmd('edit ' .. vim.fn.fnameescape(reloaded))
+buf = api.nvim_get_current_buf()
+vim.bo.filetype = 'straps'
+vim.treesitter.start(buf, 'straps')
+renderer.attach()
+vim.cmd('noautocmd edit!')
+vim.treesitter.start(buf, 'straps')
+vim.wait(100)
+api.nvim_buf_set_lines(buf, -1, -1, false, { '%%[straps:assistant]%%', '**appended**' })
+vim.wait(500, function() return #styles(3) > 0 end)
+check('appended after reload', styles(3), { 'StrapsRenderBold' }, {})
+renderer.detach()
+vim.bo.modified = false
+vim.cmd('noautocmd edit!')
+vim.treesitter.start(buf, 'straps')
+vim.wait(100)
+check('detached buffer stays detached after reload', #marks('markdown'), 0, 1)
+api.nvim_buf_delete(buf, { force = true })
+vim.fn.delete(reloaded)
 print('straps-render tests passed')

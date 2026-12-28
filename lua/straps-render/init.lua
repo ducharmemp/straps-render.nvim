@@ -60,10 +60,12 @@ local function draw(buf, name, spec, pass)
     pass.full = pass.full or blocks(buf)
     regions = pass.full
   end
+  if spec == builtin then regions = require('straps-render.markdown').messages(regions) end
   api.nvim_buf_clear_namespace(buf, spec.ns, start, -1)
   local ctx = setmetatable({ buf = buf, ns = spec.ns, options = opts, persistent_ns = spec.persistent_ns,
     handles = attached[buf].handles[name], seen = {}, bindings = bindings }, { __index = context })
   local ok, err = pcall(function()
+    if spec == builtin then require('straps-render.markdown').prepare(state, ctx, start) end
     for _, block in ipairs(regions) do
       if not spec.matches or spec.matches(block) then spec.render(block, ctx) end
     end
@@ -162,7 +164,12 @@ function M.attach(buf)
     watching[buf] = api.nvim_buf_attach(buf, false, {
       on_lines = function(_, _, _, first) queue(buf, first) end,
       on_reload = function() queue(buf, 0) end,
-      on_detach = function() watching[buf] = nil end,
+      on_detach = function()
+        watching[buf] = nil
+        vim.schedule(function()
+          if attached[buf] and api.nvim_buf_is_loaded(buf) then M.attach(buf) end
+        end)
+      end,
     })
   end
   M.refresh(buf)
@@ -185,6 +192,9 @@ end
 
 local function highlights()
   for name, style in pairs({ Bold = { bold = true }, Italic = { italic = true }, Strike = { strikethrough = true },
+    Link = { link = 'Underlined' }, Image = { link = 'Special' }, Quote = { link = 'Comment' },
+    List = { link = 'Delimiter' }, Rule = { link = 'Delimiter' }, Task = { link = 'Todo' }, Checked = { link = 'DiagnosticOk' },
+    Html = { link = 'PreProc' }, Break = { link = 'SpecialKey' },
     Heading = { link = 'Title' }, Code = { link = 'String' }, Table = { link = 'Delimiter' } }) do
     style.default = true
     api.nvim_set_hl(0, 'StrapsRender' .. name, style)

@@ -1,6 +1,6 @@
 # straps-render.nvim
 
-Shows headings, bold text, tables and code blocks as formatted Markdown in transcripts, without changing the text you edit. An extension for [Straps](https://github.com/ducharmemp/straps).
+Read Markdown links, nested lists, task lists, tables and code blocks in Straps transcripts. Edit and yank the Markdown source. An extension for [Straps](https://github.com/ducharmemp/straps).
 
 The agent writes Markdown into the session buffer:
 

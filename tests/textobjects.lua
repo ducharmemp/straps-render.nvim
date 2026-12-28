@@ -34,6 +34,23 @@ return function(check)
     return result
   end
 
+  local original = lines
+  lines = { '%%[straps:assistant]%% ```', 'body', '```', '```', 'second', '```', '%%[straps:draft]%%', '' }
+  for _, keys in ipairs({ 'daC', 'diC' }) do
+    for row = 1, 3 do
+      check(keys .. ' marker register ' .. row, press(row, keys), 'keep', 'body\n')
+      check(keys .. ' marker source ' .. row, text(), lines, without(1, 3))
+    end
+  end
+  check('later standalone block', press(5, 'yiC'), 'second\n', 'keep')
+  lines = { '%%[straps:assistant]%%', '    code', '', '```', 'body', '%%[straps:user]%%', 'next' }
+  for _, keys in ipairs({ 'daC', 'diC' }) do
+    for _, row in ipairs({ 2, 4, 5 }) do
+      check(keys .. ' nonselectable register ' .. row, press(row, keys), 'keep', 'body\n')
+      check(keys .. ' nonselectable source ' .. row, text(), lines, without(4, 5))
+    end
+  end
+  lines = original
   for _, selection in ipairs({ 'inclusive', 'exclusive' }) do
     vim.o.selection = selection
     for _, row in ipairs({ 3, 4, 6 }) do

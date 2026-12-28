@@ -60,7 +60,7 @@ return function(check)
     restore(kind)
   end
 
-  for kind, doc in pairs({ table = 'Draw a Markdown table', code = 'Draw a fenced code block', heading = 'Draw a Markdown heading' }) do
+  for kind, doc in pairs({ table = 'Draw a Markdown table', code = 'Draw an indented or fenced code block', heading = 'Draw a Markdown heading' }) do
     check('default ' .. kind, registry.is_default('fn.markdown_' .. kind), true, false)
     check('described ' .. kind, vim.startswith(registry.get('fn.markdown_' .. kind).doc, doc), true, false)
   end
@@ -82,8 +82,8 @@ return function(check)
   check('seven signs', parsed({ '####### x' })[1].kind, 'text', 'heading')
   check('headings option', parsed({ '# x' }, {})[1].kind, 'text', 'heading')
   check('indented fence', parsed({ '  ```lua', 'x', '  ```' })[1].kind, 'code', 'text')
-  check('unclosed fence', parsed({ '```', '**a**', '# x' }), {}, { false })
-  check('indented row ends table', #parsed({ '|a|', '|-|', ' |b|' }), 2, 1)
+  check('unclosed fence', parsed({ '```', '**a**', '# x' })[1].unclosed, true, false)
+  check('indented row stays in table', #parsed({ '|a|', '|-|', ' |b|' })[1].rows, 3, 2)
   local after_marker = parse({ lines = { '# Inline' }, range = { 5, 24, 5, 32 } }, { headings = true })
   check('range after marker', after_marker[1].range, { 5, 24, 5, 32 }, { 5, 0, 5, 8 })
   local pads = {}

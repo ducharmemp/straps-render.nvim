@@ -174,8 +174,8 @@ renderers.markdown.headings ~
 
      *straps-render-markdown-code_blocks* *straps-render-markdown.code_blocks*
 renderers.markdown.code_blocks ~
-    Default `true`. Color fenced code blocks with `StrapsRenderCode` and
-    with the highlight query of the fence's language.
+    Default `true`. Color indented and fenced code with `StrapsRenderCode`.
+    Use the language's highlight query when a fence names a language.
 
        *straps-render-markdown-textobjects* *straps-render-markdown.textobjects*
 renderers.markdown.textobjects ~
@@ -207,7 +207,9 @@ The pasted text has the code without its fences.
 The cursor can be on a fence or in the body. Outside a closed code block, and
 for `iC` in an empty one, the operator is cancelled, a selection stays as it
 was and a running macro stops. Code in tool calls and tool results is not
-selected. Both work when `code_blocks` is `false`.
+selected. Both work when `code_blocks` is `false`. Both skip indented code
+and fences that open on a message marker. A linewise deletion there would
+remove the marker.
 
 A buffer-local mapping for the same keys that exists before the renderers
 attach is kept. A global mapping for the same keys does not apply in session
@@ -224,9 +226,18 @@ Override any of these groups with |:highlight|. The defaults are set with
     StrapsRenderBold      bold text; default `bold`
     StrapsRenderItalic    italic text; default `italic`
     StrapsRenderStrike    struck text; default `strikethrough`
-    StrapsRenderCode      code spans and fenced blocks; links to String
+    StrapsRenderCode      code spans and blocks; links to String
     StrapsRenderHeading   heading lines; links to Title
     StrapsRenderTable     table pipes; links to Delimiter
+    StrapsRenderLink      link labels and autolinks; links to Underlined
+    StrapsRenderImage     image descriptions; links to Special
+    StrapsRenderQuote     quote markers; links to Comment
+    StrapsRenderList      list markers; links to Delimiter
+    StrapsRenderRule      thematic breaks; links to Delimiter
+    StrapsRenderTask      unchecked tasks; links to Todo
+    StrapsRenderChecked   checked tasks; links to DiagnosticOk
+    StrapsRenderHtml      HTML source; links to PreProc
+    StrapsRenderBreak     hard break markers; links to SpecialKey
 
 ==============================================================================
 9. REDEFINE THE DRAWING                               *straps-render-redefine*
@@ -235,7 +246,7 @@ Override any of these groups with |:highlight|. The defaults are set with
 Three entries in the Straps registry (|straps-registry|) draw Markdown:
 
     fn.markdown_table      tables
-    fn.markdown_code       fenced code blocks
+    fn.markdown_code       indented and fenced code blocks
     fn.markdown_heading    heading lines
 
 Each takes one parsed element and returns a list of
@@ -293,9 +304,16 @@ exclusive. `range` is `{ start row, start column, end row, end column }`.
                the fences.
     heading    `level` (1 to 6), `text` and `spans`.
 
-`text` is the source without the hidden delimiters. A span is styled inline
-text: `style` (`Bold`, `Italic`, `Strike` or `Code`), `row`, `start` and
-`stop` with the delimiters, `inner_start` and `inner_stop` without them.
+`text` omits hidden delimiters. Each span records `row`, `start` and `stop`
+with delimiters, and `inner_start` and `inner_stop` without them. The `style`
+can be `Bold`, `Italic`, `Strike`, `Code`, `Html`, `Break`, `Link` or `Image`.
+A replacement span can omit `style`.
+`Link` and `Image` spans carry `destination` and an optional `title`.
+Nested spans overlap. A span that crosses lines has one entry per row.
+A `replacement` gives the visible text for an escape or character reference.
+Code elements mark indented code with `indented` and open fences with
+`unclosed`. `columns` records body byte offsets when indentation or container
+markers precede code. A table can supply `align` with one alignment per column.
 
 Errors ~
 When a redefined function raises an error or returns an invalid mark, the
@@ -307,13 +325,19 @@ rejects it. If an entry is removed, the default drawing applies.
 ==============================================================================
 10. MARKDOWN LIMITS                            *straps-render-markdown-limits*
 
-- Emphasis and code spans stay on one line. Use paired `**`, `__`, `*`, `_`,
-  `~~` or backticks. Avoid nesting.
-- A fenced code block needs its closing line in the same region.
-- Language colors in code blocks depend on the installed tree-sitter parsers
-  and highlight queries for that language.
-- Tables need outer pipes, matching indentation and equal column counts.
-  Avoid tabs and escaped pipes.
+- Type `[guide](https://example.com)` and move off the line. The label
+  shows as a link. Yank the line to copy the full source. Put glob patterns
+  in backticks to keep pairs of stars from marking emphasis.
+- References resolve within one message. Images show their descriptions.
+  The renderer leaves HTML visible and never opens links or fetches images.
+- Quotes, list markers and task boxes keep their source characters. The
+  renderer colors them. Hard and soft breaks both keep the line boundary.
+- An open fence extends to the end of its container or message. Language
+  colors depend on installed tree-sitter parsers and highlight queries.
+- The parser uses HTML5 named entities and Unicode 16.0 case folding for
+  reference labels. Concealment leaves multi-character entities in source form.
+- Tables accept omitted outer pipes and escaped pipes. Tabs can affect
+  alignment. Rows retain their source even when the cell count differs.
 - Table alignment assumes the Straps buffer settings `conceallevel=2` and
   `concealcursor=nc`, so it holds in Normal mode. Insert mode shows the
   source delimiters on the cursor line. Wide tables can wrap.

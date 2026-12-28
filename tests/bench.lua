@@ -8,9 +8,10 @@ local markdown = api.nvim_create_namespace('straps-render:markdown')
 local header, keyed, folds, drafts
 local warmups, samples = 3, 21
 
-local function measure(run, check)
+local function measure(run, check, prepare)
   local times = {}
   for i = 1, warmups + samples do
+    if prepare then prepare() end
     uv.update_time()
     local start = uv.hrtime()
     run(i)
@@ -74,7 +75,7 @@ local function benchmark(size, mode)
   vim.bo[buf].filetype = 'straps'
   vim.treesitter.start(buf, 'straps')
   header, keyed, folds, drafts = nil, nil, 0, 0
-  renderer.attach(buf)
+  local cold = measure(function() renderer.attach(buf) end, nil, function() renderer.detach(buf) end)
   local full = measure(function()
     header, keyed, folds = nil, nil, 0
     ui.apply_render(buf)
@@ -115,7 +116,7 @@ local function benchmark(size, mode)
       error('missing keyed update ' .. i)
     end)
   end
-  print(('%5d %-6s %18s %18s %16s %16s\n'):format(size, mode, full, stream, redraw, update))
+  print(('%5d %-6s %18s %18s %18s %16s %16s\n'):format(size, mode, cold, full, stream, redraw, update))
   renderer.detach(buf)
   ui.detach_render(buf)
   api.nvim_buf_delete(buf, { force = true })
@@ -123,7 +124,7 @@ end
 
 renderer.setup()
 print(('median/p95 ms, n=%d, warmups=%d, stream includes 40ms debounce'):format(samples, warmups))
-print(('lines hooks %16s %18s %16s %16s'):format('full+3 folds', 'stream', 'header', 'keyed'))
+print(('lines hooks %18s %18s %18s %16s %16s'):format('cold attach', 'full+3 folds', 'stream', 'header', 'keyed'))
 for _, mode in ipairs({ 'off', 'hooks', 'blocks' }) do
   if mode == 'hooks' then register() elseif mode == 'blocks' then register_blocks() end
   for _, size in ipairs({ 200, 2000, 8000 }) do benchmark(size, mode) end

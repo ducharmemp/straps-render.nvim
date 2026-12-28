@@ -1,100 +1,138 @@
-local styles = { ['**'] = 'Bold', __ = 'Bold', ['*'] = 'Italic', _ = 'Italic', ['~~'] = 'Strike', ['`'] = 'Code' }
+local document = require('straps-render.document')
+local styles = { strong = 'Bold', emph = 'Italic', strike = 'Strike', code = 'Code', link = 'Link', image = 'Image',
+  html = 'Html', linebreak = 'Break' }
 
-local function inline(row, base, text)
-  local visible, spans, start, pos = {}, {}, 1, 1
-  while true do
-    local a = text:find('[*_~`]', pos)
-    if not a then break end
-    local char = text:sub(a, a)
-    local _, b = text:find('%' .. char .. '+', a)
-    local token = text:sub(a, b)
-    pos = b + 1
-    local before = text:sub(a - 1, a - 1)
-    if styles[token] and (a == 1 or before:match("[%s%[({'\"]")) then
-      local close = text:find(token, pos, true)
-      if close and close > pos then
-        local after = close + #token
-        local body = text:sub(pos, close - 1)
-        local boundary = after > #text or text:sub(after, after):match("[%s%])}'\".,:;!?]")
-        if boundary and not body:find('^%s') and not body:find('%s$')
-            and (char == '`' or not body:find('[\\`*]')) then
-          spans[#spans + 1] = { style = styles[token], row = row, start = base + a - 1, stop = base + after - 1,
-            inner_start = base + b, inner_stop = base + close - 1 }
-          visible[#visible + 1] = text:sub(start, a - 1) .. body
-          start, pos = after, after
+local function visible(text, base, spans)
+  local parts, pos = {}, 0
+  local function take(first, last, replacement)
+    if first < pos or last <= first then return end
+    parts[#parts + 1] = text:sub(pos + 1, first) .. (replacement or '')
+    pos = last
+  end
+  local edits = {}
+  for _, span in ipairs(spans) do
+    if span.replacement then
+      edits[#edits + 1] = { span.start - base, span.stop - base, span.replacement }
+    else
+      if span.start < span.inner_start then edits[#edits + 1] = { span.start - base, span.inner_start - base } end
+      if span.inner_stop < span.stop then edits[#edits + 1] = { span.inner_stop - base, span.stop - base } end
+    end
+  end
+  table.sort(edits, function(a, b) return a[1] < b[1] end)
+  for _, edit in ipairs(edits) do take(unpack(edit)) end
+  return table.concat(parts) .. text:sub(pos + 1)
+end
+
+local function project(node, origin, offset)
+  local rows, ends, length = {}, {}, 0
+  for i, part in ipairs(node.source) do
+    rows[i] = {}
+    ends[i] = length + #part.text
+    length = ends[i] + 1
+  end
+  local function visit(nodes, first)
+    for _, n in ipairs(nodes) do
+      while ends[first] and ends[first] <= n.start do first = first + 1 end
+      local style = styles[n.kind]
+      for i = first, #ends do
+        local part = node.source[i]
+        local from = ends[i] - #part.text
+        if from >= n.stop then break end
+        local col = offset(part.line) + part.col
+        local function at(p) return col + math.max(0, math.min(#part.text, p - from)) end
+        local a, b = at(n.start), at(n.stop)
+        local replacement
+        if (n.kind == 'text' or n.kind == 'code') and n.literal and n.start >= from and n.stop <= ends[i] then
+          local left, right = at(n.inner_start or n.start), at(n.inner_stop or n.stop)
+          if part.text:sub(left - col + 1, right - col) ~= n.literal and not n.literal:find('%c') and vim.fn.strchars(n.literal) == 1 then
+            replacement = n.literal
+          end
+        end
+        if b > a and (style or replacement) then
+          local spans = rows[i]
+          spans[#spans + 1] = { style = style, row = origin + part.line, start = a, stop = b,
+            inner_start = at(n.inner_start or n.start), inner_stop = at(n.inner_stop or n.stop),
+            destination = n.destination, title = n.title, replacement = replacement }
         end
       end
+      if n.children then visit(n.children, first) end
     end
   end
-  return table.concat(visible) .. text:sub(start), spans
-end
-
-local function pipes(line)
-  if not line or not line:match('^ *|.*| *$') or line:find('\\|') or line:find('\t') then return end
-  local cols = {}
-  for p in line:gmatch('()|') do cols[#cols + 1] = p - 1 end
-  return cols
-end
-
-local function parse_table(lines, first, origin)
-  local header = pipes(lines[first])
-  local sep = header and pipes(lines[first + 1])
-  if not sep or #sep ~= #header or sep[1] ~= header[1] then return end
-  for j = 2, #sep do
-    local cell = vim.trim(lines[first + 1]:sub(sep[j - 1] + 2, sep[j]))
-    if not cell:match('^:?%-+:?$') then return end
-  end
-  local rows, last = {}, first
-  for i = first, #lines do
-    local cols = pipes(lines[i])
-    if not cols or #cols ~= #header or cols[1] ~= header[1] then break end
-    local row, cells = origin + i, {}
-    for j = 2, #cols do
-      local start, stop = cols[j - 1] + 1, cols[j]
-      local text, spans = inline(row, start, lines[i]:sub(start + 1, stop))
-      cells[j - 1] = { range = { row, start, row, stop }, text = text, spans = spans }
-    end
-    rows[#rows + 1] = { row = row, pipes = cols, separator = i == first + 1, cells = cells }
-    last = i
-  end
-  return { kind = 'table', range = { origin + first, 0, origin + last, #lines[last] }, rows = rows }, last + 1
-end
-
-local function parse_code(lines, first, origin, base, run)
-  local pattern = '^ ? ? ?' .. run .. run:sub(1, 1) .. '*%s*$'
-  for last = first + 1, #lines do
-    if lines[last]:match(pattern) then
-      return { kind = 'code', range = { origin + first, base, origin + last, #lines[last] },
-        lang = lines[first]:match('^ *' .. run .. '%s*([%w_]+)%s*$'),
-        lines = vim.list_slice(lines, first + 1, last - 1) }, last + 1
-    end
-  end
-  return nil, #lines + 1
+  visit(node.spans, 1)
+  return rows
 end
 
 return function(block, options)
   local lines, origin, elements = block.lines, block.range[1] - 1, {}
-  local i = 1
-  while i <= #lines do
-    local line, row = lines[i], origin + i
-    local base = i == 1 and block.range[2] or 0
-    local run = line:match('^ ? ? ?(```+)[^`]*$') or line:match('^ ? ? ?(~~~+)')
-    local element, following
-    if run then
-      element, following = parse_code(lines, i, origin, base, run)
-    elseif options.tables and base == 0 then
-      element, following = parse_table(lines, i, origin)
-    end
-    if not following then
-      local marker = options.headings and line:match('^ ? ? ?(#+)%s+')
-      local level = marker and #marker <= 6 and #marker or nil
-      local text, spans = inline(row, base, line)
-      element = { kind = level and 'heading' or 'text', level = level, range = { row, base, row, base + #line },
-        text = text, spans = spans }
-      following = i + 1
-    end
-    elements[#elements + 1] = element
-    i = following
+  local function offset(i) return i == 1 and block.range[2] or 0 end
+  local function range(first, last, col)
+    return { origin + first, offset(first) + (col or 0), origin + last, offset(last) + #lines[last] }
   end
+  local function add(element) elements[#elements + 1] = element end
+  local function marker(i, start, stop, style)
+    local row, a, b = origin + i, offset(i) + start, offset(i) + stop
+    add({ kind = 'text', range = { row, a, row, b }, spans = {
+      { row = row, start = a, stop = b, inner_start = a, inner_stop = b, style = style } } })
+  end
+  local function grid(node)
+    local rows, aligned = {}, false
+    for _, alignment in ipairs(node.align) do if alignment then aligned = true end end
+    for i, row in ipairs(node.rows) do
+      local line, cells, pipes = row.line, {}, {}
+      local base, r = offset(line), origin + line
+      for j, col in ipairs(row.pipes) do pipes[j] = base + col end
+      for j, cell in ipairs(row) do
+        local a, b = cell.start or #lines[line], cell.stop or #lines[line]
+        local spans = cell.spans and project(cell, origin, offset)[1] or {}
+        local text = visible(lines[line]:sub(a + 1, b), base + a, spans)
+        cells[j] = { range = { r, base + a, r, base + b }, text = text, spans = spans }
+      end
+      rows[i] = { row = r, pipes = pipes, separator = i == 2, cells = cells }
+    end
+    add({ kind = 'table', range = range(node.first, node.last), rows = rows, align = aligned and node.align or nil })
+  end
+  local function visit(nodes)
+    for _, node in ipairs(nodes) do
+      local kind, first, last = node.kind, node.first, node.last
+      if kind == 'code' then
+        local body, columns, shifted = {}, {}, false
+        for i, part in ipairs(node.source) do
+          body[i], columns[i] = part.text, part.col
+          if part.col ~= 0 then shifted = true end
+        end
+        add({ kind = 'code', range = range(first, last, node.col), lines = body, lang = (node.info or ''):match('^%s*([%w_+-]+)'),
+          columns = shifted and columns or nil, indented = not node.fenced or nil, unclosed = node.fenced and not node.closed or nil })
+      elseif kind == 'table' and options.tables then
+        grid(node)
+      elseif kind == 'heading' or kind == 'paragraph' then
+        local heading = kind == 'heading' and options.headings
+        local rows, text, spans = project(node, origin, offset), {}, {}
+        for j, part in ipairs(node.source) do
+          local i = part.line
+          local shown = visible(lines[i], offset(i), rows[j])
+          if heading then
+            text[j] = shown
+            vim.list_extend(spans, rows[j])
+          else
+            add({ kind = 'text', range = range(i, i), text = shown, spans = rows[j] })
+          end
+        end
+        if heading then
+          add({ kind = 'heading', level = node.level, range = range(first, last), text = table.concat(text, '\n'), spans = spans })
+        end
+      elseif kind == 'table' then
+        for i = first, last do add({ kind = 'text', range = range(i, i), text = lines[i], spans = {} }) end
+      elseif kind == 'html' or kind == 'rule' then
+        for i = first, last do marker(i, 0, #lines[i], kind == 'html' and 'Html' or 'Rule') end
+      elseif kind == 'item' then
+        marker(first, node.col, node.task_col or node.marker_stop, 'List')
+        if node.task_col then marker(first, node.task_col, node.marker_stop, node.checked and 'Checked' or 'Task') end
+      elseif kind == 'quote' then
+        for _, m in ipairs(node.markers) do marker(m.line, m.col, m.marker_stop, 'Quote') end
+      end
+      if node.children then visit(node.children) end
+    end
+  end
+  visit(document(lines, true))
   return elements
 end

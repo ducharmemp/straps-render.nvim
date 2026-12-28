@@ -6,11 +6,12 @@ local M = {}
 
 local function target(around)
   local row = api.nvim_win_get_cursor(0)[1] - 1
-  for _, block in ipairs((blocks(api.nvim_get_current_buf(), row))) do
+  for _, block in ipairs(markdown.messages(blocks(api.nvim_get_current_buf(), row))) do
     if markdown.matches(block) and block.range[1] <= row and row <= block.range[3] then
       for _, element in ipairs(parse(block, {})) do
         local first, last = element.range[1], element.range[3]
-        if element.kind == 'code' and first <= row and row <= last then
+        if element.kind == 'code' and not element.indented and not element.unclosed and first ~= block.marker
+            and first <= row and row <= last then
           if around then return first + 1, last + 1 end
           if #element.lines > 0 then return first + 2, last end
         end

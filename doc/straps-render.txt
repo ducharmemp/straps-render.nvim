@@ -456,9 +456,36 @@ Context ~
 Redraw timing ~
                                                         *straps-render-redraw*
 The renderer groups edits for 40 ms. Markdown redraws from the message
-marker before the earliest edit through the end of the buffer. A draft edit
-redraws the draft. After an `fn.markdown_*` entry changes, the next redraw
-covers the whole buffer. Custom `render` callbacks still receive the whole
+marker before the earliest edit through the end of the buffer; for an edit
+in the draft that marker is the draft marker. After an `fn.markdown_*` entry
+changes, the next redraw covers the whole buffer.
+
+Inside the first redrawn message, the draft included, the redraw can start
+below the marker. The renderer compares the message with its previous parse
+and finds the last line that is unchanged from the top. The redraw starts at
+the first line of the top-level Markdown block (paragraph, quote, table,
+code block, HTML block or list item) that is still open on that line, or on
+the next line when no block is open there. Each top-level list item is a
+block of its own, together with the lists nested in it, so appending an item
+to a list starts the redraw at the first line of the item before it. A table
+whose header line continues a paragraph is the exception: the redraw starts
+at that paragraph's first line, unless the header line begins at column 0
+and would begin a paragraph when read alone. The redraw starts at the marker
+when:
+
+- the renderer holds no previous parse of the message, which happens when
+  the cache of 2048 messages and 256 KB had no room for the message and the
+  previous redraw began in another message;
+- that block begins on the first text line of the message;
+- the previous text or the new text from the start line down holds the
+  first definition of a link reference label;
+- an edit touched a line above the start line, even with equal text;
+- the edits leave the text of the message equal to its previous parse;
+- a changed line begins like a link reference definition (`[label]:`,
+  after any quote or list markers);
+- an `fn.markdown_*` entry is redefined.
+
+Custom `render` callbacks still receive the whole
 transcript. Header and fold callbacks alone need no extra block scan. Run
 |:StrapsRenderRefresh| to repaint every region.
 

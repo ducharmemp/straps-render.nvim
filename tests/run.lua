@@ -8,6 +8,11 @@ local function check(label, actual, expected, wrong)
   compare(actual)
   assert(not pcall(compare, wrong), 'weak check: ' .. label)
 end
+local reported, notify_once = {}, vim.notify_once
+vim.notify_once = function(message, level, ...)
+  if level == vim.log.levels.ERROR and not message:find('intentional test failure', 1, true) then reported[#reported + 1] = message end
+  return notify_once(message, level, ...)
+end
 local function marks(name)
   return api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace('straps-render:' .. name), 0, -1, { details = true })
 end
@@ -188,4 +193,5 @@ vim.wait(100)
 check('detached buffer stays detached after reload', #marks('markdown'), 0, 1)
 api.nvim_buf_delete(buf, { force = true })
 vim.fn.delete(reloaded)
+check('render passes without an expected failure report no error', reported, {}, { false })
 print('straps-render tests passed')

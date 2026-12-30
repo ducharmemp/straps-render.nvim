@@ -62,7 +62,7 @@ local function project(node, origin, offset)
   return rows
 end
 
-return function(block, options)
+return function(block, options, restart_data)
   local lines, origin, elements = block.lines, block.range[1] - 1, {}
   local function offset(i) return i == 1 and block.range[2] or 0 end
   local function range(first, last, col)
@@ -133,6 +133,6 @@ return function(block, options)
       if node.children then visit(node.children) end
     end
   end
-  visit(document(lines, true))
+  visit(document(lines, true, restart_data))
   return elements
 end

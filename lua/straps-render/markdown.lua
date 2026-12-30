@@ -66,7 +66,65 @@ local function redefined(ctx, fn, element)
   return false
 end
 
-function M.prepare(state, ctx, start)
+local function resume(entry, block, opts, same)
+  local restarts, defined_before, defined = entry.restarts, entry.defined_before, entry.defined
+  local first = restarts[same]
+  if not first or first == 1 or defined_before[same] ~= defined then return end
+  for i = same + 1, #block.lines do
+    if block.lines[i]:find('^[%s>%-+*%d.)]*%[[^%]]*%]:') then return end
+  end
+  local row = block.range[1] + first - 1
+  local restart_data = { refs = entry.refs, defined = defined }
+  local tail = parse({ lines = vim.list_slice(block.lines, first), range = { row, 0 } }, opts, restart_data)
+  if restart_data.defined ~= defined then return end
+  local parsed = entry.parsed
+  local kept = #parsed
+  while kept > 0 and parsed[kept].range[1] >= row do
+    parsed[kept] = nil
+    kept = kept - 1
+  end
+  for i, element in ipairs(tail) do parsed[kept + i] = element end
+  for i = #restarts, same + 1, -1 do restarts[i], defined_before[i] = nil, nil end
+  for i = same + 1, #block.lines do
+    restarts[i], defined_before[i] = first - 1 + restart_data.restarts[i - first + 1], restart_data.defined_before[i - first + 1]
+  end
+  return kept, row
+end
+
+local function fits(cache, bytes)
+  return #cache.rows < 2048 and cache.bytes + bytes <= 256 * 1024
+end
+
+local function elements(block, ctx, edited)
+  local cache, opts = ctx.cache, ctx.options
+  if not cache then return parse(block, opts) end
+  local row, col, lines = block.range[1], block.range[2], block.lines
+  local bytes = #lines - 1
+  for _, line in ipairs(lines) do bytes = bytes + #line end
+  if not edited and not fits(cache, bytes) then return parse(block, opts) end
+  local entry, same, kept, restart = ctx.previous[row], 0
+  if entry and (entry.col ~= col or entry.tables ~= opts.tables or entry.headings ~= opts.headings) then entry = nil end
+  while entry and same < #lines and lines[same + 1] == entry.lines[same + 1] do same = same + 1 end
+  if not entry or same < #lines or same < #entry.lines then
+    if entry then kept, restart = resume(entry, block, opts, same) end
+    if not kept then
+      local restart_data = { refs = {}, defined = 0 }
+      entry = { row = row, col = col, tables = opts.tables, headings = opts.headings, parsed = parse(block, opts, restart_data),
+        restarts = restart_data.restarts, defined_before = restart_data.defined_before, refs = restart_data.refs,
+        defined = restart_data.defined }
+    end
+    entry.lines, entry.bytes = lines, bytes
+  end
+  if edited then
+    cache.edited = entry
+  else
+    cache.rows[#cache.rows + 1], cache[row] = row, entry
+    cache.bytes = cache.bytes + entry.bytes
+  end
+  return entry.parsed, kept, restart
+end
+
+function M.prepare(state, ctx, start, regions, changed)
   if next(ctx.bindings) then state.cache = nil; return end
   local cache = state.cache or { rows = {}, bytes = 0 }
   local previous = {}
@@ -76,26 +134,30 @@ function M.prepare(state, ctx, start)
     previous[row], cache[row] = entry, nil
     cache.bytes = cache.bytes - entry.bytes
   end
-  state.cache, ctx.cache, ctx.previous = cache, cache, previous
-end
-
-local function elements(block, ctx)
-  local cache, opts = ctx.cache, ctx.options
-  if not cache or #cache.rows >= 2048 then return parse(block, opts) end
-  local row, col = block.range[1], block.range[2]
-  local entry = ctx.previous[row]
-  local source = table.concat(block.lines, '\n')
-  if cache.bytes + #source > 256 * 1024 then return parse(block, opts) end
-  if not entry or entry.col ~= col or entry.source ~= source or entry.tables ~= opts.tables or entry.headings ~= opts.headings then
-    entry = { source = source, bytes = #source, col = col, tables = opts.tables, headings = opts.headings, parsed = parse(block, opts) }
+  local edited = cache.edited
+  if edited and edited.row >= start then
+    previous[edited.row] = edited
+  elseif edited and fits(cache, edited.bytes) then
+    local at = #cache.rows + 1
+    while at > 1 and cache.rows[at - 1] > edited.row do at = at - 1 end
+    table.insert(cache.rows, at, edited.row)
+    cache[edited.row], cache.bytes = edited, cache.bytes + edited.bytes
   end
-  cache.rows[#cache.rows + 1], cache[row] = row, entry
-  cache.bytes = cache.bytes + entry.bytes
-  return entry.parsed
+  state.cache, ctx.cache, ctx.previous, cache.edited = cache, cache, previous, nil
+  local block = changed and regions[1]
+  if not block or not M.matches(block) then return end
+  local parsed, kept, restart = elements(block, ctx, true)
+  if not restart or restart > changed then kept, restart = 0, nil end
+  ctx.reused = { block = block, parsed = parsed, kept = kept }
+  return restart
 end
 
 function M.render(block, ctx)
-  for i, element in ipairs(elements(block, ctx)) do
+  local reused = ctx.reused
+  local parsed, kept = nil, 0
+  if reused and reused.block == block then parsed, kept = reused.parsed, reused.kept else parsed = elements(block, ctx) end
+  for i = kept + 1, #parsed do
+    local element = parsed[i]
     local kind = element.kind
     if kind ~= 'code' or ctx.options.code_blocks then
       local fn = ctx.bindings[kind]

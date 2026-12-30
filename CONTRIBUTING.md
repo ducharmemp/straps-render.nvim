@@ -10,6 +10,8 @@ The tests load Straps from the sibling `straps` checkout, because `tests/run.lua
 
 From the repository root, `nix flake check path:. --no-write-lock-file` builds the parser and runs the same file against the Straps revision in `flake.lock`. `.github/workflows/ci.yml` runs `nix flake check` on each push and pull request.
 
+The `tests-nightly` check runs the same tests on the Neovim nightly that `flake.lock` pins, on every system except `x86_64-darwin`. A weekly CI run uses the newest nightly.
+
 ## Run the benchmark
 
 1. From the same directory, run `nvim --headless -u NONE -l straps-render.nvim/tests/bench.lua`.

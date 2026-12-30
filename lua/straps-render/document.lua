@@ -39,15 +39,15 @@ local function join(parts)
   return table.concat(lines, '\n')
 end
 
-local function references(node, refs)
-  local parts = node.source
+local function references(node, state)
+  local refs, parts = state.refs, node.source
   if not parts[1].text:find('^%[') then return true end
   local text = join(parts) .. '\n'
   local first, consumed = 1, 0
   while text:find('^%[') do
     local label, destination, title, bytes = inline.definition(text)
     if not label then break end
-    refs[label] = refs[label] or { destination = destination, title = title }
+    if not refs[label] then refs[label], state.defined = { destination = destination, title = title }, state.defined + 1 end
     text = text:sub(bytes + 1)
     consumed = consumed + bytes
     while parts[first] and consumed >= #parts[first].text + 1 do
@@ -111,7 +111,7 @@ local function finish(state)
     if parent.kind == 'item' and (#parent.children > 0 or parent.definition) and parent.last + 1 < node.first then
       parent.loose = true
     end
-    if not references(node, state.refs) then
+    if not references(node, state) then
       if parent.kind == 'item' then parent.definition = true end
       parent.last = math.max(parent.last or 0, node.last)
       return
@@ -191,7 +191,7 @@ local function continue_leaf(state, cursor, next, width, text)
     if text == '' or (width < 4 and block.open(text, false)) then return false end
     node.rows[#node.rows + 1], node.last = block.row(source(next, text), #node.align), cursor.line
   elseif width < 4 and (text:find('^=+[ \t]*$') or text:find('^%-+[ \t]*$')) then
-    if not references(node, state.refs) then state.leaf = nil return false end
+    if not references(node, state) then state.leaf = nil return false end
     node.kind, node.level, node.last = 'heading', text:sub(1, 1) == '=' and 1 or 2, cursor.line
     finish(state)
   elseif state.gfm and width < 4 then
@@ -202,6 +202,9 @@ local function continue_leaf(state, cursor, next, width, text)
       table.remove(node.source)
       node.last = node.source[#node.source].line
       finish(state)
+      if #state.stack == 1 and header.col == 0 and not block.open(header.text, false) then
+        state.restart, state.defined_before = header.line, state.defined
+      end
     end
     state.leaf = { kind = 'table', rows = rows, align = align, first = header.line, col = header.col, last = cursor.line }
   else
@@ -238,6 +241,7 @@ local function line(state, cursor)
     local kind, marker
     if width >= 4 then kind = 'code' else kind, marker = block.open(text, false) end
     local node = { kind = kind or 'paragraph', first = cursor.line, last = cursor.line, col = next.col }
+    if #stack == 1 then state.restart, state.defined_before = cursor.line, state.defined end
     stack[#stack].empty = false
     if kind == 'quote' or kind == 'item' then
       if kind == 'quote' then
@@ -287,11 +291,22 @@ local function spans(node, state, cell)
   node.spans = inline.parse(join(parts), state.refs, state.gfm, cell)
 end
 
-return function(lines, gfm)
+return function(lines, gfm, restart_data)
   local root = { children = {} }
-  local state = { stack = { root }, refs = {}, gfm = gfm }
-  for i, raw in ipairs(lines) do line(state, { raw = raw, line = i, col = 0, column = 0, pad = 0 }) end
+  local state = { stack = { root }, refs = {}, defined = 0, gfm = gfm }
+  if restart_data then state.refs, state.defined = restart_data.refs, restart_data.defined end
+  local restarts, defined_before = {}, {}
+  for i, raw in ipairs(lines) do
+    line(state, { raw = raw, line = i, col = 0, column = 0, pad = 0 })
+    if restart_data then
+      local open = state.leaf or #state.stack > 1
+      restarts[i], defined_before[i] = open and state.restart or i + 1, open and state.defined_before or state.defined
+    end
+  end
   close(state, 1)
+  if restart_data then
+    restart_data.restarts, restart_data.defined_before, restart_data.defined = restarts, defined_before, state.defined
+  end
   local pending = { root }
   while #pending > 0 do
     local node = table.remove(pending)

@@ -54,18 +54,23 @@ local function draw(buf, name, spec, pass)
   local bindings = spec == builtin and spec.bindings() or nil
   local unchanged = bindings and state.highlighter == vim.treesitter.highlighter.active[buf] and vim.deep_equal(state.bindings, bindings)
   state.bindings = bindings or state.bindings
-  if pass.changed and unchanged then
-    regions, start = blocks(buf, pass.changed)
+  local changed = unchanged and pass.changed
+  if changed then
+    regions, start = blocks(buf, changed)
   else
     pass.full = pass.full or blocks(buf)
     regions = pass.full
   end
-  if spec == builtin then regions = require('straps-render.markdown').messages(regions) end
-  api.nvim_buf_clear_namespace(buf, spec.ns, start, -1)
   local ctx = setmetatable({ buf = buf, ns = spec.ns, options = opts, persistent_ns = spec.persistent_ns,
     handles = attached[buf].handles[name], seen = {}, bindings = bindings }, { __index = context })
   local ok, err = pcall(function()
-    if spec == builtin then require('straps-render.markdown').prepare(state, ctx, start) end
+    local restart
+    if spec == builtin then
+      local markdown = require('straps-render.markdown')
+      regions = markdown.messages(regions)
+      restart = markdown.prepare(state, ctx, start, regions, changed)
+    end
+    api.nvim_buf_clear_namespace(buf, spec.ns, restart or start, -1)
     for _, block in ipairs(regions) do
       if not spec.matches or spec.matches(block) then spec.render(block, ctx) end
     end

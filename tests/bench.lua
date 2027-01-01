@@ -5,7 +5,7 @@ local renderer = require('straps-render')
 local ui = require('straps.ui')
 local state = require('straps.state')
 local markdown = api.nvim_create_namespace('straps-render:markdown')
-local header, keyed, folds, drafts
+local header, keyed, folds, drafts, owned
 local warmups, samples = 3, 21
 
 local function measure(run, check, prepare)
@@ -67,6 +67,12 @@ local function register_blocks()
   })
 end
 
+local function register_section()
+  renderer.add_section('bench', { find = function(block)
+    if block.kind == 'user' and vim.startswith(block.lines[1], 'Check') then return block.range[1], block.range[3] end
+  end, drawn = function(_, ranges) owned = #ranges end })
+end
+
 local function benchmark(size, mode)
   local buf = api.nvim_create_buf(false, true)
   api.nvim_set_current_buf(buf)
@@ -83,7 +89,8 @@ local function benchmark(size, mode)
     for _, lnum in ipairs(tools) do ui._fold_summary(buf, lnum, 80) end
   end, function()
     if mode ~= 'off' then assert(header and folds >= #tools, 'missing header or fold hook') end
-    if mode == 'blocks' then assert(keyed, 'missing draft handle') end
+    if mode == 'blocks' or mode == 'sections' then assert(keyed, 'missing draft handle') end
+    if mode == 'sections' then assert(owned == math.floor(size / 20), 'missing section ranges') end
   end)
 
   local row, col = size - 3, #lines[size - 2]
@@ -106,7 +113,7 @@ local function benchmark(size, mode)
     drafts = 0
     redraw = measure(function() header:redraw() end, function(i) assert(drafts == i, 'draft header did not redraw') end)
   end
-  if mode == 'blocks' then
+  if mode == 'blocks' or mode == 'sections' then
     update = measure(function(i) keyed:update(opts(i)) end, function(i)
       local pos = { size - 1, 0 }
       for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, pos, pos, { details = true })) do
@@ -116,7 +123,7 @@ local function benchmark(size, mode)
       error('missing keyed update ' .. i)
     end)
   end
-  print(('%5d %-6s %18s %18s %18s %16s %16s\n'):format(size, mode, cold, full, stream, redraw, update))
+  print(('%5d %-8s %18s %18s %18s %16s %16s\n'):format(size, mode, cold, full, stream, redraw, update))
   renderer.detach(buf)
   ui.detach_render(buf)
   api.nvim_buf_delete(buf, { force = true })
@@ -124,8 +131,8 @@ end
 
 renderer.setup()
 print(('median/p95 ms, n=%d, warmups=%d, stream includes 40ms debounce'):format(samples, warmups))
-print(('lines hooks %18s %18s %18s %16s %16s'):format('cold attach', 'full+3 folds', 'stream', 'header', 'keyed'))
-for _, mode in ipairs({ 'off', 'hooks', 'blocks' }) do
-  if mode == 'hooks' then register() elseif mode == 'blocks' then register_blocks() end
+print(('lines hooks    %18s %18s %18s %16s %16s'):format('cold attach', 'full+3 folds', 'stream', 'header', 'keyed'))
+for _, mode in ipairs({ 'off', 'hooks', 'blocks', 'sections' }) do
+  if mode == 'hooks' then register() elseif mode == 'blocks' then register_blocks() elseif mode == 'sections' then register_section() end
   for _, size in ipairs({ 200, 2000, 8000 }) do benchmark(size, mode) end
 end

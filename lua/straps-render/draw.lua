@@ -1,3 +1,4 @@
+local layout = require('straps-render.table')
 local M = {}
 
 local function highlight(marks, range, group)
@@ -34,35 +35,110 @@ function M.heading(element)
   return styled(marks, element.spans)
 end
 
-function M.table(element)
-  local marks, widths, sizes, first = {}, {}, {}, 0
-  local function pad(row, col, size)
-    if size > 0 then
-      marks[#marks + 1] = { row, col, { virt_text = { { (' '):rep(size) } }, virt_text_pos = 'inline' } }
-    end
-  end
-  for i, row in ipairs(element.rows) do
-    sizes[i] = {}
+local function pipes(element)
+  local marks = {}
+  for _, row in ipairs(element.rows) do
     for _, pipe in ipairs(row.pipes) do highlight(marks, { row.row, pipe, row.row, pipe + 1 }, 'StrapsRenderTable') end
-    first = math.max(first, row.cells[1].range[2] - (i == 1 and element.range[2] or 0))
-    for j, cell in ipairs(row.cells) do
-      styled(marks, cell.spans)
-      sizes[i][j] = vim.fn.strdisplaywidth(cell.text)
-      widths[j] = math.max(widths[j] or 0, sizes[i][j])
-    end
   end
+  return marks
+end
+
+local function trim(marks, row)
+  local _, closed = layout.edges(row)
+  local stop = row.cells[#row.cells].range[4] + (closed and 1 or 0)
+  if row.suffix == 0 and stop < row.range[4] then marks[#marks + 1] = { row.row, stop, { end_col = row.range[4], conceal = '' } } end
+end
+
+local function unpadded(element)
+  local marks = pipes(element)
+  for _, row in ipairs(element.rows) do
+    for _, cell in ipairs(row.cells) do styled(marks, cell.spans) end
+  end
+  return marks
+end
+
+local function separator(element, row, sizes)
+  local left, right = layout.edges(element.rows[1])
+  local line = left and {} or { { ' ' } }
+  for j, size in ipairs(sizes) do
+    if j > 1 then line[#line + 1] = { '|', 'StrapsRenderTable' } end
+    line[#line + 1] = { layout.rule(size), 'StrapsRenderTable' }
+  end
+  if right then line[#line + 1] = { '|', 'StrapsRenderTable' } end
+  return { row.row, row.cells[1].range[2], { end_col = row.range[4], conceal = '', virt_text = line, virt_text_pos = 'inline' } }
+end
+
+local function padded(element, sizes, widths)
+  local marks, first = unpadded(element), 0
+  local function put(row, col, text, position, group)
+    if text == '' then return end
+    marks[#marks + 1] = { row, col, { virt_text = { { text, group } }, virt_text_pos = position, hl_mode = group and 'combine' or nil } }
+  end
+  for i, row in ipairs(element.rows) do first = math.max(first, row.cells[1].range[2] - (i == 1 and element.range[2] or 0)) end
   for i, row in ipairs(element.rows) do
     local base = i == 1 and element.range[2] or 0
-    pad(row.row, row.cells[1].range[2], first + base - row.cells[1].range[2])
-    for j, cell in ipairs(row.cells) do
+    put(row.row, row.range[2], (' '):rep(first + base - row.cells[1].range[2]), 'inline')
+    if row.irregular then
+      if element.wrap then marks[#marks + 1] = separator(element, row, widths) end
+    else
+      trim(marks, row)
+    end
+    for j, cell in ipairs(row.irregular and {} or row.cells) do
       local extra = widths[j] - sizes[i][j]
-      local alignment = element.align and element.align[j]
-      local left = alignment == 'right' and extra or alignment == 'center' and math.floor(extra / 2) or 0
-      pad(row.row, cell.range[2], left)
-      pad(row.row, cell.range[4], extra - left)
+      if row.separator then
+        local from, to = cell.text:find('%-+')
+        local col = cell.range[2]
+        put(row.row, col + from - 1, layout.rule(to - from + 1), 'overlay', 'StrapsRenderTable')
+        put(row.row, col + to, layout.rule(extra), 'inline', 'StrapsRenderTable')
+      else
+        local alignment = element.align and element.align[j]
+        local left = alignment == 'right' and extra or alignment == 'center' and math.floor(extra / 2) or 0
+        put(row.row, cell.range[2], (' '):rep(left), 'inline')
+        put(row.row, cell.range[4], (' '):rep(extra - left), 'inline')
+      end
     end
   end
   return marks
+end
+
+local function wrapped(element, widths, frame)
+  local marks = pipes(element)
+  for _, row in ipairs(element.rows) do
+    local cells, lines = row.cells, layout.lines(element, row, widths, frame)
+    if not row.irregular then trim(marks, row) end
+    if row.prefix < frame.margin then
+      marks[#marks + 1] = { row.row, row.range[2], { virt_text = { { (' '):rep(frame.margin - row.prefix) } }, virt_text_pos = 'inline' } }
+    end
+    if row.irregular then
+      marks[#marks + 1] = separator(element, row, vim.tbl_map(function(size) return size + 2 end, widths))
+    else
+      marks[#marks + 1] = { row.row, cells[1].range[2], { end_col = cells[#cells].range[4], conceal = '',
+        virt_text = lines[1], virt_text_pos = 'inline' } }
+    end
+    table.remove(lines, 1)
+    if #lines > 0 then marks[#marks + 1] = { row.row, row.range[2], { virt_lines = lines } } end
+  end
+  return marks
+end
+
+function M.table(element)
+  local sizes, widths, total = {}, {}, 0
+  for i, row in ipairs(element.rows) do
+    sizes[i] = {}
+    for j, cell in ipairs(row.cells) do
+      sizes[i][j] = row.irregular and 0 or vim.fn.strdisplaywidth(cell.text)
+      widths[j] = math.max(widths[j] or 0, sizes[i][j])
+    end
+  end
+  for _, size in ipairs(widths) do total = total + size end
+  if not element.width then return padded(element, sizes, widths) end
+  for _, label in ipairs({ element.rows[1].label or 0, 0 }) do
+    local frame = layout.frame(element, label)
+    if frame.size + total <= element.width then return padded(element, sizes, widths) end
+    local columns = element.wrap and layout.columns(element, frame)
+    if columns then return wrapped(element, columns, frame) end
+  end
+  return unpadded(element)
 end
 
 local function captures(marks, source, lang, row, element)

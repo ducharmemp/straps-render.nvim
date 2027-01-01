@@ -29,8 +29,8 @@ Straps keeps each session in an editable buffer, and the agent writes
 Markdown. straps-render.nvim draws that Markdown with extmarks: `**bold**`
 shows as bold text with the asterisks hidden, headings take the heading
 color, table columns line up, and fenced code blocks get the colors of their
-language. The buffer text does not change, so editing, yanking and sending
-work on the Markdown source.
+language. The buffer text does not change, so editing,
+yanking and sending work on the Markdown source.
 
 The built-in Markdown renderer draws the prose of system, user and assistant
 messages, of any text above the first message, and of the draft you type at
@@ -51,7 +51,7 @@ does not change its text.
 ==============================================================================
 2. REQUIREMENTS                                   *straps-render-requirements*
 
-- Neovim 0.12 or newer.
+- Neovim 0.12 or newer. Wrapping wide tables needs 0.13.
 - Straps (https://github.com/ducharmemp/straps).
 - The Straps tree-sitter parser, which you build after the plugin manager
   installs Straps (|straps-parser|). Without the parser, the built-in
@@ -154,6 +154,7 @@ by renderer name. Defaults: >lua
           headings = true,
           code_blocks = true,
           textobjects = true,
+          sections = {},
         },
       },
     })
@@ -166,7 +167,10 @@ renderers.markdown.enabled ~
 
                *straps-render-markdown-tables* *straps-render-markdown.tables*
 renderers.markdown.tables ~
-    Default `true`. Align table columns and color table pipes.
+    Default `true`. Align table columns and color the pipes and the separator
+    row. On Neovim 0.13 or newer, wrap the cells of a table that is wider than
+    the window. See |straps-render-markdown-tables-wide|. Also draw tables
+    that break the Markdown rules; see |straps-render-markdown-tables-loose|.
 
            *straps-render-markdown-headings* *straps-render-markdown.headings*
 renderers.markdown.headings ~
@@ -181,6 +185,12 @@ renderers.markdown.code_blocks ~
 renderers.markdown.textobjects ~
     Default `true`. Map the code block text objects in session buffers. See
     |straps-render-textobjects|.
+
+         *straps-render-markdown-sections* *straps-render-markdown.sections*
+renderers.markdown.sections ~
+    Default `{}`. Set `{ [name] = false }` to turn off a section that an
+    extension added under that name (|straps-render.add_section()|). Markdown
+    then draws its rows.
 
                                                 *straps-render-renderer-opts*
 renderers.{name} ~
@@ -228,7 +238,7 @@ Override any of these groups with |:highlight|. The defaults are set with
     StrapsRenderStrike    struck text; default `strikethrough`
     StrapsRenderCode      code spans and blocks; links to String
     StrapsRenderHeading   heading lines; links to Title
-    StrapsRenderTable     table pipes; links to Delimiter
+    StrapsRenderTable     table pipes and separator lines; links to Delimiter
     StrapsRenderLink      link labels and autolinks; links to Underlined
     StrapsRenderImage     image descriptions; links to Special
     StrapsRenderQuote     quote markers; links to Comment
@@ -299,7 +309,15 @@ exclusive. `range` is `{ start row, start column, end row, end column }`.
 
     table      `rows`, a list of rows with `row`, `pipes` (the column of each
                pipe), `separator` (true for the `|---|` row) and `cells`.
-               A cell has `range`, `text` and `spans`.
+               A cell has `range`, `text` and `spans`. A row also has its own
+               `range`. `prefix` is the display width of the text before
+               that range, such as a quote marker. `suffix` is the display
+               width of the text after the last cell and its pipe, 0 when
+               only blanks follow, and an upper bound when it has tabs.
+               `irregular` is true for a separator row that breaks the
+               Markdown rules, such as `|===|`. A table can have no
+               separator row, and blank lines between its rows. See below for
+               `width` and `wrap`.
     code       `lang` (may be nil) and `lines`, the body. `range` includes
                the fences.
     heading    `level` (1 to 6), `text` and `spans`.
@@ -314,6 +332,17 @@ A `replacement` gives the visible text for an escape or character reference.
 Code elements mark indented code with `indented` and open fences with
 `unclosed`. `columns` records body byte offsets when indentation or container
 markers precede code. A table can supply `align` with one alignment per column.
+
+`width` is the number of text columns in the narrowest window that shows the
+buffer, or nil before a window has shown it. `wrap` is true when a table wider
+than `width` can hide its source and draw its rows on virtual lines. It is
+false in the other cases that |straps-render-markdown-tables-wide| lists,
+except a table with too many columns to fit: `wrap` stays true there, and the
+function must check the widths. The function runs again when one of these
+values changes. In a table that starts on a message marker, `label` of the
+first row is the display width of the drawn marker text before the message
+text. `prefix` is counted from the end of that text. When the marker text is
+wider than `width`, `label` is the remainder after division by `width`.
 
 Errors ~
 When a redefined function raises an error or returns an invalid mark, the
@@ -340,7 +369,50 @@ rejects it. If an entry is removed, the default drawing applies.
   alignment. Rows retain their source even when the cell count differs.
 - Table alignment assumes the Straps buffer settings `conceallevel=2` and
   `concealcursor=nc`, so it holds in Normal mode. Insert mode shows the
-  source delimiters on the cursor line. Wide tables can wrap.
+  source delimiters on the cursor line.
+
+Wide tables ~
+                                        *straps-render-markdown-tables-wide*
+A table that is wider than the window wraps inside its cells, at words where
+possible. Columns shrink, widest first, to no less than three cells. The table
+is drawn again when the window's text width changes. With several windows on
+one session, the narrowest window sets the width for all of them.
+
+- In Normal mode the cursor moves over the source text, which a wrapped table
+  hides. Horizontal movement inside its rows is not visible. Search matches
+  inside them are not highlighted.
+- A wrapped table shows its source, without padding, while the cursor is in
+  it in Insert mode, and while a Visual selection touches it.
+- A table wider than the window shows its source, without padding, in the
+  draft, on Neovim older than 0.13, when a window that shows the session has
+  `conceallevel` below 2, and when it has too many columns to fit.
+
+Tables that break the Markdown rules ~
+                                       *straps-render-markdown-tables-loose*
+Agents write tables that GitHub shows as text. The renderer draws these as
+tables. Each needs lines that start with a pipe:
+
+- Two or more lines in a row with the same number of cells, at least two, and
+  no separator row.
+- A separator row with too few or too many columns, or with `+`, `=` or long
+  dashes in place of dashes. A cell needs two of these characters, or three
+  when another cell of the row is empty.
+- One blank line before or after the separator row, or between two rows with
+  the same number of cells. When a separator row follows the line after the
+  blank line, that line starts a new table.
+- A table directly below a list item that is not indented to the item's text.
+- A separator row and rows that are indented by four or more columns when the
+  header row is not.
+
+When a row has more cells than the header, pipes inside inline code do not
+split it. A line without a pipe ends a table whose rows start with pipes.
+
+Tables in code fences, tables indented by four or more columns in full, and
+rows that are broken over two lines are not repaired. Other text in lines that
+start with pipes, such as parts of a shell pipeline, is drawn as a table when
+neighboring lines have the same number of cells. Put such text in a code
+fence. An irregular separator row shows its source where a wide table would
+(|straps-render-markdown-tables-wide|).
 
 ==============================================================================
 11. TROUBLESHOOTING                            *straps-render-troubleshooting*
@@ -422,6 +494,66 @@ require('straps-render').set_enabled({name}, {enabled} [, {buf}])
 require('straps-render').refresh([{buf}] [, {name}])
     Repaint {buf} (default: current), or only renderer {name}.
 
+                                                *straps-render.add_section()*
+require('straps-render').add_section({name}, {section})
+    Take over the drawing of some lines in a message. The built-in Markdown
+    renderer draws the lines before and after them as separate Markdown
+    texts, and draws nothing on the lines themselves. {section} needs both
+    functions:
+
+    find(block)           gets each region that Markdown draws, with the
+                          fields of |straps-render-regions|. When a message
+                          has text on its marker line and on lines below,
+                          both are one region here, without `inline`. Return
+                          the first and the last row to own, zero-based, both
+                          inside `block.range`, or nil. Markdown calls `find`
+                          for the regions that it redraws, and `iC` and `aC`
+                          call it again. Do not change state in `find`.
+    drawn(buf, ranges)    called after every pass of the Markdown renderer
+                          with all owned ranges in {buf}, a list of
+                          `{ first, last }`. Draw these rows in your own
+                          namespace, and clear what you drew elsewhere. The
+                          list is empty when there is nothing to draw: no
+                          owned rows, Markdown turned off, a failed pass, or
+                          a detached or unloading buffer.
+
+    Example: color the lines of a message that starts with "Log:". >lua
+    local ns = vim.api.nvim_create_namespace('log-section')
+    require('straps-render').add_section('log', {
+      find = function(block)
+        if vim.startswith(block.lines[1], 'Log:') then
+          return block.range[1], block.range[3]
+        end
+      end,
+      drawn = function(buf, ranges)
+        if not vim.api.nvim_buf_is_loaded(buf) then return end
+        vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+        for _, range in ipairs(ranges) do
+          for row = range[1], range[2] do
+            vim.api.nvim_buf_set_extmark(buf, ns, row, 0,
+              { line_hl_group = 'Comment' })
+          end
+        end
+      end,
+    })
+<
+    Check it: type `Log: **text**` in your message and move the cursor to
+    another line. The line shows in the Comment color with its asterisks.
+
+    Call it before or after `setup()`. A second call with the same {name}
+    replaces the section; the replaced `drawn` gets an empty list first. A
+    region belongs to at most one section, the first one added whose `find`
+    returns a range. After an error in `find` or an invalid range, the next
+    section gets the region. Markdown draws it if no section returns a range.
+    After an error in `drawn`, Markdown draws the rows, and the section stays
+    off in that buffer until |:StrapsRenderRefresh| or another `add_section`
+    call with its name. Each error is shown once. `iC` and `aC` skip owned
+    rows. Turn a section off with
+    |straps-render-markdown-sections|.
+
+    Inside `find` and `drawn`, every function of this API except `ready()`
+    raises an error. Call them from |vim.schedule()| instead.
+
                                                       *straps-render.ready()*
 require('straps-render').ready()
     Return true after `setup()` has run.
@@ -458,7 +590,10 @@ Redraw timing ~
 The renderer groups edits for 40 ms. Markdown redraws from the message
 marker before the earliest edit through the end of the buffer; for an edit
 in the draft that marker is the draft marker. After an `fn.markdown_*` entry
-changes, the next redraw covers the whole buffer.
+changes, the next redraw covers the whole buffer. A change of the
+narrowest window's text width redraws the whole buffer. On Neovim 0.13 or
+newer, so does a change of `conceallevel` from below 2 to 2 or higher, or
+back.
 
 Inside the first redrawn message, the draft included, the redraw can start
 below the marker. The renderer compares the message with its previous parse
@@ -483,6 +618,7 @@ when:
 - the edits leave the text of the message equal to its previous parse;
 - a changed line begins like a link reference definition (`[label]:`,
   after any quote or list markers);
+- a section owns rows of the message (|straps-render.add_section()|);
 - an `fn.markdown_*` entry is redefined.
 
 Custom `render` callbacks still receive the whole

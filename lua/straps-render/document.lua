@@ -167,6 +167,41 @@ local function extend(node, part)
   node.source[#node.source + 1], node.last = part, part.line
 end
 
+local function start_table(state, header, rows, align, strict)
+  local node = state.leaf
+  if node and node.kind == 'paragraph' and #node.source > 1 then
+    table.remove(node.source)
+    node.last = node.source[#node.source].line
+    finish(state)
+    if #state.stack == 1 and header.col == 0 and not block.open(header.text, false) then
+      state.restart, state.defined_before = header.line, state.defined
+    end
+  end
+  state.leaf = { kind = 'table', rows = rows, align = align, first = header.line, col = header.col, last = rows[2].line,
+    header = header.text, lenient = not strict, ruled = rows[2].separator }
+end
+
+local function detach(state, part)
+  local node, header = state.leaf, state.leaf.joined_source
+  local rows, align = block.table(header, part)
+  local strict = rows ~= nil
+  if not rows then rows, align = block.lenient(header, part) end
+  if not rows or not rows[2].separator then return false end
+  node.rows[#node.rows], node.last = nil, node.before
+  finish(state)
+  if #state.stack == 1 and header.col == 0 then state.restart, state.defined_before = header.line, state.defined end
+  start_table(state, header, rows, align, strict)
+  return true
+end
+
+local function add_separator(node, part)
+  if not node.lenient or node.ruled then return false end
+  local rule, align = block.separator(part, #node.align)
+  if not rule then return false end
+  node.rows[#node.rows + 1], node.last, node.ruled, node.align = rule, part.line, true, align
+  return true
+end
+
 local function continue_leaf(state, cursor, next, width, text)
   local node = state.leaf
   if node.kind == 'html' then
@@ -189,28 +224,71 @@ local function continue_leaf(state, cursor, next, width, text)
     extend(node, source(cursor))
   elseif node.kind == 'table' then
     if text == '' or (width < 4 and block.open(text, false)) then return false end
-    node.rows[#node.rows + 1], node.last = block.row(source(next, text), #node.align), cursor.line
+    local belongs = text:find('|', 1, true) and (not node.lenient or block.piped(text))
+    if state.lenient and block.piped(node.header) and not belongs then return false end
+    local part = source(next, text)
+    if node.joined == #node.rows and detach(state, part) then return true end
+    if not add_separator(node, part) then node.rows[#node.rows + 1], node.last = block.row(part, #node.align, state.lenient), cursor.line end
   elseif width < 4 and (text:find('^=+[ \t]*$') or text:find('^%-+[ \t]*$')) then
     if not references(node, state) then state.leaf = nil return false end
     node.kind, node.level, node.last = 'heading', text:sub(1, 1) == '=' and 1 or 2, cursor.line
     finish(state)
-  elseif state.gfm and width < 4 then
-    local header = node.source[#node.source]
-    local rows, align = block.table(header, source(next, text))
+  elseif state.gfm then
+    local header, part = node.source[#node.source], source(next, text)
+    local rows, align
+    if width < 4 then rows, align = block.table(header, part) end
+    local strict = rows ~= nil
+    if not rows and state.lenient then rows, align = block.lenient(header, part) end
     if not rows then return false end
-    if #node.source > 1 then
-      table.remove(node.source)
-      node.last = node.source[#node.source].line
-      finish(state)
-      if #state.stack == 1 and header.col == 0 and not block.open(header.text, false) then
-        state.restart, state.defined_before = header.line, state.defined
-      end
-    end
-    state.leaf = { kind = 'table', rows = rows, align = align, first = header.line, col = header.col, last = cursor.line }
+    start_table(state, header, rows, align, strict)
   else
     return false
   end
   return true
+end
+
+local function hold(state)
+  local node = state.leaf
+  if not state.lenient or not node or node.held then return false end
+  if node.kind == 'paragraph' then
+    local header = node.source[#node.source]
+    node.held = block.piped(header.text) and select(2, block.row(header)) > 1
+  elseif node.kind == 'table' then
+    node.held = block.piped(node.header)
+  end
+  return node.held
+end
+
+local function rejoin(state, next, width, text)
+  local node = state.leaf
+  node.held = nil
+  if width > 3 or not block.piped(text) then return false end
+  local part = source(next, text)
+  if node.kind == 'paragraph' then
+    local header = node.source[#node.source]
+    local rows, align = block.table(header, part)
+    local strict = rows ~= nil
+    if not rows then rows, align = block.lenient(header, part) end
+    if not rows or not rows[2].separator then return false end
+    start_table(state, header, rows, align, strict)
+  else
+    if node.joined == #node.rows and detach(state, part) or add_separator(node, part) then return true end
+    local row, count = block.row(part, #node.align, true)
+    if count ~= #node.align then return false end
+    node.rows[#node.rows + 1], node.last = row, part.line
+    node.joined, node.joined_source, node.before = #node.rows, part, node.rows[#node.rows - 1].line
+  end
+  return true
+end
+
+local function lazy(state, depth, text)
+  local node, stack = state.leaf, state.stack
+  if not state.lenient or not node or not block.piped(text) then return false end
+  for i = depth + 1, #stack do
+    if stack[i].kind ~= 'item' then return false end
+  end
+  if node.kind == 'table' then return block.piped(node.header) end
+  return node.kind == 'paragraph' and block.piped(node.source[#node.source].text)
 end
 
 local function open_item(node, cursor, width, marker)
@@ -229,7 +307,13 @@ local function line(state, cursor)
   local stack = state.stack
   local depth = containers(stack, cursor)
   local next, width, text = indent(cursor)
-  if depth == #stack and state.leaf and continue_leaf(state, cursor, next, width, text) then return end
+  if state.leaf and state.leaf.held then
+    if (depth == #stack or lazy(state, depth, text)) and rejoin(state, next, width, text) then return end
+    finish(state)
+  elseif depth == #stack and text == '' and hold(state) then
+    return
+  end
+  if state.leaf and (depth == #stack or lazy(state, depth, text)) and continue_leaf(state, cursor, next, width, text) then return end
   local paragraph = state.leaf and state.leaf.kind == 'paragraph'
   local sibling = stack[depth + 1] and stack[depth + 1].kind == 'item'
   if paragraph and text ~= '' and (width >= 4 or not block.open(text, true, sibling)) then
@@ -291,9 +375,9 @@ local function spans(node, state, cell)
   node.spans = inline.parse(join(parts), state.refs, state.gfm, cell)
 end
 
-return function(lines, gfm, restart_data)
+return function(lines, gfm, restart_data, lenient)
   local root = { children = {} }
-  local state = { stack = { root }, refs = {}, defined = 0, gfm = gfm }
+  local state = { stack = { root }, refs = {}, defined = 0, gfm = gfm, lenient = lenient }
   if restart_data then state.refs, state.defined = restart_data.refs, restart_data.defined end
   local restarts, defined_before = {}, {}
   for i, raw in ipairs(lines) do
@@ -315,8 +399,8 @@ return function(lines, gfm, restart_data)
     elseif node.kind == 'paragraph' or node.kind == 'heading' then
       spans(node, state)
     elseif node.kind == 'table' then
-      for i, row in ipairs(node.rows) do
-        if i ~= 2 then
+      for _, row in ipairs(node.rows) do
+        if not row.separator then
           for _, cell in ipairs(row) do spans(cell, state, true) end
         end
       end

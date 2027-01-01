@@ -1,27 +1,7 @@
 local document = require('straps-render.document')
+local visible = require('straps-render.visible').text
 local styles = { strong = 'Bold', emph = 'Italic', strike = 'Strike', code = 'Code', link = 'Link', image = 'Image',
   html = 'Html', linebreak = 'Break' }
-
-local function visible(text, base, spans)
-  local parts, pos = {}, 0
-  local function take(first, last, replacement)
-    if first < pos or last <= first then return end
-    parts[#parts + 1] = text:sub(pos + 1, first) .. (replacement or '')
-    pos = last
-  end
-  local edits = {}
-  for _, span in ipairs(spans) do
-    if span.replacement then
-      edits[#edits + 1] = { span.start - base, span.stop - base, span.replacement }
-    else
-      if span.start < span.inner_start then edits[#edits + 1] = { span.start - base, span.inner_start - base } end
-      if span.inner_stop < span.stop then edits[#edits + 1] = { span.inner_stop - base, span.stop - base } end
-    end
-  end
-  table.sort(edits, function(a, b) return a[1] < b[1] end)
-  for _, edit in ipairs(edits) do take(unpack(edit)) end
-  return table.concat(parts) .. text:sub(pos + 1)
-end
 
 local function project(node, origin, offset)
   local rows, ends, length = {}, {}, 0
@@ -80,6 +60,7 @@ return function(block, options, restart_data)
     for i, row in ipairs(node.rows) do
       local line, cells, pipes = row.line, {}, {}
       local base, r = offset(line), origin + line
+      local start = math.min(row.pipes[1] or row[1].start, row[1].start)
       for j, col in ipairs(row.pipes) do pipes[j] = base + col end
       for j, cell in ipairs(row) do
         local a, b = cell.start or #lines[line], cell.stop or #lines[line]
@@ -87,7 +68,12 @@ return function(block, options, restart_data)
         local text = visible(lines[line]:sub(a + 1, b), base + a, spans)
         cells[j] = { range = { r, base + a, r, base + b }, text = text, spans = spans }
       end
-      rows[i] = { row = r, pipes = pipes, separator = i == 2, cells = cells }
+      local stop = row[#row].stop or #lines[line]
+      if lines[line]:sub(stop + 1, stop + 1) == '|' then stop = stop + 1 end
+      local suffix = lines[line]:sub(stop + 1):gsub('^[ \t]+$', ''):gsub('\t', (' '):rep(8))
+      rows[i] = { row = r, range = { r, base + start, r, base + #lines[line] }, prefix = vim.fn.strdisplaywidth(lines[line]:sub(1, start)),
+        suffix = vim.fn.strdisplaywidth(suffix), pipes = pipes, separator = row.separator or false, irregular = row.irregular,
+          cells = cells }
     end
     add({ kind = 'table', range = range(node.first, node.last), rows = rows, align = aligned and node.align or nil })
   end
@@ -133,6 +119,6 @@ return function(block, options, restart_data)
       if node.children then visit(node.children) end
     end
   end
-  visit(document(lines, true, restart_data))
+  visit(document(lines, true, restart_data, options.tables))
   return elements
 end

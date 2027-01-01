@@ -76,8 +76,10 @@ return function(check)
   check('code element', parsed({ '```lua', 'x', '```' }), { { kind = 'code', lang = 'lua', lines = { 'x' }, range = { 5, 0, 7, 3 } } }, {})
   local function cell(row, start, stop, text) return { range = { row, start, row, stop }, text = text, spans = {} } end
   check('table element', parsed({ '|a|b|', '|-|-|' }), { { kind = 'table', range = { 5, 0, 6, 5 }, rows = {
-    { row = 5, pipes = { 0, 2, 4 }, separator = false, cells = { cell(5, 1, 2, 'a'), cell(5, 3, 4, 'b') } },
-    { row = 6, pipes = { 0, 2, 4 }, separator = true, cells = { cell(6, 1, 2, '-'), cell(6, 3, 4, '-') } },
+    { row = 5, range = { 5, 0, 5, 5 }, prefix = 0, suffix = 0, pipes = { 0, 2, 4 }, separator = false, cells = { cell(5, 1, 2, 'a'),
+      cell(5, 3, 4, 'b') } },
+    { row = 6, range = { 6, 0, 6, 5 }, prefix = 0, suffix = 0, pipes = { 0, 2, 4 }, separator = true, cells = { cell(6, 1, 2, '-'),
+      cell(6, 3, 4, '-') } },
   } } }, {})
   check('seven signs', parsed({ '####### x' })[1].kind, 'text', 'heading')
   check('headings option', parsed({ '# x' }, {})[1].kind, 'text', 'heading')
@@ -88,9 +90,9 @@ return function(check)
   check('range after marker', after_marker[1].range, { 5, 24, 5, 32 }, { 5, 0, 5, 8 })
   local pads = {}
   for _, mark in ipairs(require('straps-render.draw').table(parsed({ '|ab|', '|-|', '|a|' })[1])) do
-    if mark[3].virt_text then pads[#pads + 1] = { mark[1], mark[2], #mark[3].virt_text[1][1] } end
+    if mark[3].virt_text then pads[#pads + 1] = { mark[1], mark[2], mark[3].virt_text[1][1] } end
   end
-  check('one column padding', pads, { { 6, 2, 1 }, { 7, 2, 1 } }, {})
+  check('one column padding', pads, { { 6, 1, '─' }, { 6, 2, '─' }, { 7, 2, ' ' } }, {})
   check('tables option', #parsed({ '|a|', '|-|' }, {}), 2, 1)
 
   local stock = drawn()

@@ -15,13 +15,14 @@ The `tests-nightly` check runs the same tests on the Neovim nightly that `flake.
 ## Run the benchmark
 
 1. From the same directory, run `nvim --headless -u NONE -l straps-render.nvim/tests/bench.lua`.
-2. Check for nine rows of median and 95th-percentile times in milliseconds.
+2. Check for twelve rows of median and 95th-percentile times in milliseconds.
 
 What the rows measure:
 
 - `off` measures core and Markdown rendering without extension callbacks.
 - `hooks` adds header and fold callbacks.
 - `blocks` also adds a custom block renderer.
+- `sections` also adds a section that owns every user message.
 
 The benchmark takes 21 samples after three warmups. `cold attach` times attachment after a detach clears the Markdown cache. `full+3 folds` times core rendering, a full refresh with the cache populated and three fold summaries. Streaming measures one append through creation of its Markdown extmark, including the 40 ms timer. Targeted timings measure extmark updates without screen painting.
 

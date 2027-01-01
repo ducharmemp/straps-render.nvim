@@ -108,6 +108,9 @@ renderer.refresh()
 dofile('straps-render.nvim/tests/corpus.lua')(check)
 dofile('straps-render.nvim/tests/incremental.lua')(check)
 dofile('straps-render.nvim/tests/redefine.lua')(check)
+dofile('straps-render.nvim/tests/tables.lua')(check)
+dofile('straps-render.nvim/tests/lenient.lua')(check)
+dofile('straps-render.nvim/tests/sections.lua')(check)
 dofile('straps-render.nvim/tests/textobjects.lua')(check)
 renderer.register('errors', {
   matches = function(block) return block.kind == 'tool_result' and block.attrs.is_error end,

@@ -204,6 +204,10 @@ return function(check)
     { 'HTML block', '<div>\n*a*\n\n*b*\n</div>\n\npara\n<!-- c\n*still*\n\n--> tail\n*y*\n' },
     { 'table in list item', '- item\n\n  | a | b |\n  |---|:-:|\n  | **x** | `y` |\n  | z |\n\n  after *t*\n- next\n' },
     { 'table header on a lazy line in a block quote', '> q\n| a | b |\n> |---|---|\n> | **x** | 2 |\n\nafter *t*\n' },
+    { 'table with blank lines', '| a | b |\n\n|---|---|\n\n| **x** | y |\n\n| h | i |\n|---|---|\n| 1 | 2 |\n\n\n| 3 | 4 |\nafter\n' },
+    { 'unindented table with blank lines below a list item', '- item\n| a | b |\n\n|---|---|\n| **x** | y |\n\n| z | w |\n\n| c | d |\n\n|===|\n| 1 | 2 |\n- next\n' },
+    { 'table without a separator', 'text\n| a | b |\n| **x** | y |\n|---|---|\n| z | w |\nafter *t*\n' },
+    { 'table with an irregular separator', '- item\n| a | b |\n|===|\n| `x | y` | z |\nafter *t*\n\n- | c | d |\n|---|\n| 1 | 2 |\n' },
     { 'definition after use', 'see [foo] and [bar][] x\n\n[foo]: /u "ti\ntle"\n\n[bar]: /b "t" junk\n\n[foo] again\n' },
   }) do
     for _, size in ipairs({ 1, 3, 7 }) do
@@ -386,6 +390,7 @@ return function(check)
   local examples = vim.json.decode(table.concat(vim.fn.readfile(fixtures .. 'commonmark.json'), '\n'))
   local parts = {
     '[foo]: /url "title"\n', 'see [foo] and [bar][] and [baz][foo]\n', '[bar]: /other\n', '| a | b |\n|---|:-:|\n| **x** | `y` |\n',
+    '| a | b |\n| **c** | d |\n', '\n| `e | f` | g |\n', '|---|\n', '- item:\n| a | b |\n', '\n|===|===|\n| x | y |\n',
     '- one\n- two\n\n  continued\n- [ ] task\n', '1. a\n2. b\n   - nested\n', '```lua\nlocal x = 1\n', '```\n', 'Title\n=====\n',
     'para\n---\n', '<div>\n*not emphasis*\n</div>\n', '<!-- comment\nstill\n-->\n', '> quote\nlazy\n> more\n',
     '    indented code\n\n    more\n', '## Heading with `code`\n',

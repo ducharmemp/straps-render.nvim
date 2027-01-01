@@ -2,11 +2,12 @@ local api = vim.api
 local blocks = require('straps-render.blocks')
 local markdown = require('straps-render.markdown')
 local parse = require('straps-render.parse')
+local sections = require('straps-render.sections')
 local M = {}
 
 local function target(around)
-  local row = api.nvim_win_get_cursor(0)[1] - 1
-  for _, block in ipairs(markdown.messages(blocks(api.nvim_get_current_buf(), row))) do
+  local buf, row = api.nvim_get_current_buf(), api.nvim_win_get_cursor(0)[1] - 1
+  for _, block in ipairs(sections.parts(buf, markdown.messages(blocks(buf, row)), markdown.matches)) do
     if markdown.matches(block) and block.range[1] <= row and row <= block.range[3] then
       for _, element in ipairs(parse(block, {})) do
         local first, last = element.range[1], element.range[3]

@@ -92,6 +92,30 @@ return function(buf, renderer, check)
   check('failed context expired', pcall(saved.persist, saved, 'late', 0, 0, opts('late')), false, true)
   renderer.attach(buf)
   check('attached', suffix(), 'B!', 'A')
+  local action
+  renderer.register('reattach', { render = function(block, ctx)
+    if not block.inline then return end
+    if action then
+      local run = action
+      action = nil
+      run()
+      ctx:mark(0, 0, opts('old'))
+      ctx:persist('left', 0, 0, opts('left'))
+    else
+      ctx:mark(0, 0, opts('new'))
+    end
+  end })
+  local function left(name)
+    return #api.nvim_buf_get_extmarks(buf, api.nvim_create_namespace(name .. ':reattach'), 0, -1, {})
+  end
+  action = function() renderer.detach(buf); renderer.attach(buf) end
+  renderer.refresh(buf, 'reattach')
+  check('drawing of a new attachment stays', left('straps-render'), 1, 0)
+  check('persistent mark of the old attachment', left('straps-render-persistent'), 0, 1)
+  action = function() renderer.detach(buf) end
+  renderer.refresh(buf, 'reattach')
+  check('persistent mark after a detach while drawing', left('straps-render-persistent'), 0, 1)
+  renderer.attach(buf)
   local temp = api.nvim_create_buf(false, true)
   api.nvim_buf_set_lines(temp, 0, -1, false, { '%%[straps:assistant]%% text' })
   vim.bo[temp].filetype = 'straps'

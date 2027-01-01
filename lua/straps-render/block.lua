@@ -66,24 +66,54 @@ local function cell(row, src, first, last)
   row[#row + 1] = { start = src.col + first - 1, stop = src.col + last, source = { part } }
 end
 
-function M.row(src, width)
-  local text, start = src.text, 1
+local function code(text)
+  local inside, pos = {}, 1
+  while true do
+    local first, last = text:find('`+', pos)
+    if not first then return inside end
+    local from, run = last + 1, last - first
+    pos = last + 1
+    while true do
+      local start, stop = text:find('`+', from)
+      if not start then break end
+      if stop - start == run then
+        for i = last + 1, start - 1 do inside[i] = true end
+        pos = stop + 1
+        break
+      end
+      from = stop + 1
+    end
+  end
+end
+
+local function split(src, width, inside)
+  local text, start, count = src.text, 1, 0
   local row = { line = src.line, pipes = {} }
+  local function add(last)
+    count = count + 1
+    if not width or #row < width then cell(row, src, start, last) end
+  end
   for i in text:gmatch('()|') do
-    if i == 1 or text:sub(i - 1, i - 1) ~= '\\' then
+    if not inside[i] and (i == 1 or text:sub(i - 1, i - 1) ~= '\\') then
       row.pipes[#row.pipes + 1] = src.col + i - 1
-      if i > 1 and (not width or #row < width) then cell(row, src, start, i - 1) end
+      if i > 1 then add(i - 1) end
       start = i + 1
     end
   end
-  if (not width or #row < width) and text:find('[^ \t]', start) then cell(row, src, start, #text) end
+  if text:find('[^ \t]', start) then add(#text) end
   while width and #row < width do cell(row, src, #text + 1, #text) end
-  return row
+  return row, count
 end
 
-function M.table(header, separator)
+function M.row(src, width, lenient)
+  local row, count = split(src, width, {})
+  if lenient and width and count > width then return split(src, width, code(src.text)) end
+  return row, count
+end
+
+function M.table(header, separator, narrow)
   if not separator.text:find('^[:|%-]') or separator.text:find('[^:|%-%t ]') then return end
-  local head, rule = M.row(header), M.row(separator)
+  local head, rule = narrow or M.row(header), M.row(separator)
   if #head == 0 or #head ~= #rule or #head.pipes + #rule.pipes == 0 then return end
   local align = {}
   for i, value in ipairs(rule) do
@@ -92,7 +122,60 @@ function M.table(header, separator)
     local left, right = text:sub(1, 1) == ':', text:sub(-1) == ':'
     align[i] = left and (right and 'center' or 'left') or right and 'right' or false
   end
+  rule.separator = true
   return { head, rule }, align
+end
+
+function M.piped(text)
+  return text:sub(1, 1) == '|'
+end
+
+function M.separator(src, width)
+  local row = M.row(src)
+  local found, strict, shortest = false, #row == width, '%-%-'
+  for _, value in ipairs(row) do
+    if value.source[1].text == '' then shortest = '%-%-%-' end
+  end
+  for _, value in ipairs(row) do
+    local text = value.source[1].text
+    strict = strict and text:find('^:?%-+:?$') ~= nil
+    if text ~= '' then
+      local dashes = text:gsub('—', '-'):gsub('–', '-'):gsub('─', '-'):gsub('━', '-'):gsub('=', '-')
+      if not dashes:find('^[:%-+ ]+$') or not dashes:find(shortest) then return end
+      found = true
+    end
+  end
+  if not found then return end
+  local rule, align = M.row(src, width), {}
+  for i, value in ipairs(rule) do
+    local text = value.source[1].text
+    local left, right = text:sub(1, 1) == ':', text:sub(-1) == ':'
+    align[i] = left and (right and 'center' or 'left') or right and 'right' or false
+  end
+  rule.separator, rule.irregular = true, not strict or nil
+  return rule, align
+end
+
+function M.lenient(header, src)
+  if not M.piped(header.text) or not M.piped(src.text) then return end
+  local head, width = M.row(header)
+  local _, count = M.row(src)
+  if width > count then
+    local narrow, cells = M.row(header, count, true)
+    if cells == count then
+      local rows, align = M.table(header, src, narrow)
+      if rows then return rows, align end
+      head, width = narrow, cells
+    end
+  end
+  if width < 2 then return end
+  local rule, align = M.separator(src, width)
+  if rule then return { head, rule }, align end
+  local row, cells = M.row(src, width, true)
+  if cells ~= width then return end
+  align = {}
+  for i = 1, width do align[i] = false end
+  return { head, row }, align
 end
 
 return M

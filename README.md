@@ -11,16 +11,16 @@ The agent writes Markdown into the session buffer:
 | lexer.lua | 3 |
 ```
 
-With straps-render.nvim, Normal mode shows the same lines with the `**` and backtick markers hidden, "3 tests" in bold, `lexer.lua` in the code color and the table columns aligned, with spaces added to the separator row:
+With straps-render.nvim, Normal mode shows the same lines with the `**` and backtick markers hidden, "3 tests" in bold, `lexer.lua` in the code color and the table columns aligned:
 
 ```text
 3 tests failed in lexer.lua.
 | file      | fails |
-|---        |---    |
+|───────────|───────|
 | lexer.lua | 3     |
 ```
 
-Replies read like formatted text, and the buffer still holds the Markdown source, so editing, yanking and sending work on the original text. Fenced code blocks take the colors of their language, and `yiC` copies the code without its fences. straps-eyecandy requires this extension.
+On Neovim 0.13 or newer, a table wider than the window wraps inside its cells. Tables with common mistakes, such as a missing separator row, are drawn as tables too. Replies read like formatted text, and the buffer still holds the Markdown source, so editing, yanking and sending work on the original text. Fenced code blocks take the colors of their language, and `yiC` copies the code without its fences. straps-eyecandy requires this extension.
 
 straps-render.nvim makes no network requests of its own. The extension sends nothing itself. It adds three entries to the Straps registry, and Straps sends their names, descriptions or source to your session's provider when the agent calls `registry_list` or `registry_get`. The extension draws in the session buffer and maps `iC` and `aC` there; it does not change the text. See `:help straps-render-data`.
 
